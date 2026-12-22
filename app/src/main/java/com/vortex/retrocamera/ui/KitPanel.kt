@@ -286,10 +286,13 @@ private fun Modifier.tile(chosen: Boolean): Modifier {
 @Composable private fun FilmShelf(s: CameraUiSnapshot, a: CameraUiActions) {
     val order = remember(s.favorites) { orderedFilms(s.favorites) }
     val selectedIndex = s.kit.index
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = order.indexOf(selectedIndex).coerceAtLeast(0))
+    // Leave one previous film in view when returning from the camera or lens tab.
+    // Ordinary taps must not shift the row under the user's finger.
+    val first = (order.indexOf(selectedIndex) - 1).coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = first)
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(order) {
-        listState.scrollToItem(order.indexOf(selectedIndex).coerceAtLeast(0))
+        listState.scrollToItem(first)
     }
     Text(FilmCatalog.presets[selectedIndex].tagline, color = Muted, fontSize = 12.sp,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
