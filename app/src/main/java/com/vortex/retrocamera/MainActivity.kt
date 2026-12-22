@@ -300,10 +300,10 @@ class MainActivity : ComponentActivity() {
                         if (saving || videoRecorder.blocksRebind) {
                             toast("Aguarde o fim da captura.")
                         } else {
-                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
-                            CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-                        zoomRatio = 1f
-                        startCamera()
+                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+                                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                            zoomRatio = 1f
+                            startCamera()
                         }
                     },
                     openGallery = {
@@ -2323,7 +2323,7 @@ class MainActivity : ComponentActivity() {
                                     // JPEG directly, preserving full resolution/EXIF
                                     // and avoiding millions of unnecessary CPU pixels.
                                     val uri = saveOriginalJpeg(temporary)
-                                    runOnUiThread { if (!isDestroyed) onPhotoSaved(uri, recipe.kit) }
+                                    runOnUiThread { onPhotoSaved(uri, recipe.kit) }
                                 } else {
                                     val source = FilmProcessor.readUpright(temporary)
                                     processAndSave(source, recipe)
@@ -2420,7 +2420,7 @@ class MainActivity : ComponentActivity() {
                 )
                 try {
                     val uri = saveToGallery(presented)
-                    runOnUiThread { if (!isDestroyed) onPhotoSaved(uri, recipe.kit) }
+                    runOnUiThread { onPhotoSaved(uri, recipe.kit) }
                 } finally {
                     if (presented !== filtered) presented.recycle()
                 }
@@ -2500,6 +2500,8 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("latest_photo_uri", uri.toString())
             .putString("latest_media_uri", uri.toString())
             .putInt("exposure_count", count).apply()
+        // Keep metadata for a photo completed across rotation without touching the old views.
+        if (isDestroyed || isFinishing) return
         exposureDisplay.text = "EXPO " + count.toString().padStart(3, '0')
         // Rendering can finish while another capture is already underway;
         // never unlock the shutter for the newer capture from this callback.
