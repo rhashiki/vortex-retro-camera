@@ -83,6 +83,39 @@ fun VortexGlyph(
                 }
                 drawPath(moon, color)
             }
+            "Grade" -> {
+                for (i in listOf(.36f, .64f)) {
+                    line(i, .11f, i, .89f)
+                    line(.11f, i, .89f, i)
+                }
+            }
+            "Fechar" -> {
+                line(.24f,.24f,.76f,.76f)
+                line(.76f,.24f,.24f,.76f)
+            }
+            "Virar" -> {
+                val arc = Stroke(stroke, cap = StrokeCap.Round)
+                drawArc(color, 188f, 143f, false, point(.16f,.16f), Size(.68f*w,.68f*h),style=arc)
+                drawArc(color, 8f, 143f, false, point(.16f,.16f), Size(.68f*w,.68f*h),style=arc)
+                line(.80f,.12f,.81f,.34f)
+                line(.81f,.34f,.59f,.33f)
+                line(.20f,.88f,.19f,.66f)
+                line(.19f,.66f,.41f,.67f)
+                drawCircle(color, w * .075f, point(.5f,.5f))
+            }
+            "Pausar" -> {
+                line(.36f,.21f,.36f,.79f)
+                line(.64f,.21f,.64f,.79f)
+            }
+            "Retomar" -> {
+                val arrow = Path().apply {
+                    moveTo(w*.28f, h*.17f)
+                    lineTo(w*.81f, h*.5f)
+                    lineTo(w*.28f, h*.83f)
+                    close()
+                }
+                drawPath(arrow, color)
+            }
             "Flash" -> {
                 val bolt = Path().apply {
                     moveTo(w * .56f, h * .06f)

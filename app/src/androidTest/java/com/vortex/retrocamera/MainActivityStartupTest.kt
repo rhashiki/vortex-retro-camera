@@ -1,6 +1,12 @@
 package com.vortex.retrocamera
 
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,5 +71,37 @@ class MainActivityStartupTest {
         rule.onNodeWithTag("shutter_button").assertExists()
         rule.onNodeWithTag("floating_controls").assertExists()
         rule.onNodeWithTag("mode_navigation").assertExists()
+    }
+
+    @Test fun chooseBodyLensAndFilmWithoutRemountingPreview() {
+        rule.onNodeWithTag("kit_body").performClick()
+        rule.onNodeWithTag("body_2").performClick().assertIsSelected()
+        rule.onNodeWithTag("kit_lens").performClick()
+        rule.onNodeWithTag("lens_2").performClick().assertIsSelected()
+        rule.onNodeWithTag("kit_filters").performClick()
+        rule.onNodeWithTag("stock_1").performClick().assertIsSelected()
+        rule.onNodeWithTag("shutter_button").assertIsDisplayed()
+        rule.onNodeWithTag("kit_body").performClick()
+        rule.onNodeWithTag("body_2").assertIsSelected()
+        rule.onNodeWithTag("body_0").performClick()
+        rule.onNodeWithTag("kit_lens").performClick()
+        rule.onNodeWithTag("lens_2").assertIsSelected()
+        rule.onNodeWithTag("lens_0").performClick()
+        rule.onNodeWithTag("kit_filters").performClick()
+        rule.onNodeWithTag("stock_0").performClick()
+        rule.onNodeWithContentDescription("Fechar painel").performClick()
+        rule.onNodeWithTag("expanded_panel").assertDoesNotExist()
+        rule.onNodeWithTag("camera_preview").assertIsDisplayed()
+    }
+
+    @Test fun favoritesCanBeSetByLongPressAndClearedWithStar() {
+        rule.onNodeWithTag("mode_retrô").performClick()
+        rule.onNodeWithTag("stock_0").performClick()
+        rule.onNodeWithTag("stock_0").performTouchInput { longClick() }
+        rule.onNodeWithTag("favorite_current").assertIsSelected().performClick()
+        rule.onNodeWithTag("favorite_current").assertIsNotSelected()
+        rule.onNodeWithTag("mode_vídeo").performClick()
+        rule.onNodeWithTag("filter_panel").assertDoesNotExist()
+        rule.onNodeWithTag("video_record_button").assertIsDisplayed()
     }
 }

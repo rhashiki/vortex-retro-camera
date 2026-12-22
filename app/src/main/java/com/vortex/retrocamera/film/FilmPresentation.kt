@@ -10,24 +10,21 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 
-/**
- * The presentation stage runs AFTER film color processing.
- * A single Half Frame image uses the portrait 3:4 gate; pairing two exposures
- * into a 35 mm diptych is a separate feature.
- *
- * Date stamps represent the REAL capture date, not a fictional year.
- */
+/** Stamp inside the final crop. A centered crop is performed before the optical effects. */
 object FilmPresentation {
+    fun crop(image: Bitmap, body: CameraBody): Bitmap {
+        val rect = body.crop(image.width, image.height)
+        if (rect.width == image.width && rect.height == image.height) return image
+        return Bitmap.createBitmap(image, rect.left, rect.top, rect.width, rect.height)
+    }
+
     fun render(
         image: Bitmap,
-        halfFrame: Boolean,
         dateStamp: Boolean,
         capturedAtMillis: Long = System.currentTimeMillis()
     ): Bitmap {
-        val framed = if (halfFrame) cropToPortraitGate(image) else image
-        if (!dateStamp) return framed
-        val stamped = framed.copy(Bitmap.Config.ARGB_8888, true)
-        if (framed !== image) framed.recycle()
+        if (!dateStamp) return image
+        val stamped = if (image.isMutable) image else image.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(stamped)
         val base = min(stamped.width, stamped.height).toFloat()
         val typeSize = (base * 0.028f).coerceAtLeast(15f)
@@ -48,22 +45,5 @@ object FilmPresentation {
         canvas.drawText(date, x + typeSize * 0.035f, y + typeSize * 0.04f, shadow)
         canvas.drawText(date, x, y, text)
         return stamped
-    }
-
-    private fun cropToPortraitGate(image: Bitmap): Bitmap {
-        val aspect = 3f / 4f
-        val w = image.width
-        val h = image.height
-        val rectW: Int
-        val rectH: Int
-        if (w.toFloat() / h > aspect) {
-            rectH = h
-            rectW = (h * aspect).toInt().coerceAtLeast(1)
-        } else {
-            rectW = w
-            rectH = (w / aspect).toInt().coerceAtLeast(1)
-        }
-        if (rectW == w && rectH == h) return image
-        return Bitmap.createBitmap(image, (w - rectW) / 2, (h - rectH) / 2, rectW, rectH)
     }
 }
