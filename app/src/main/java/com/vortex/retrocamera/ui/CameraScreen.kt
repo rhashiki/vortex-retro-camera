@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontFamily
@@ -14,17 +12,25 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import com.vortex.retrocamera.film.CameraKit
-import com.vortex.retrocamera.film.FilmCounter
-import android.widget.ImageView
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import kotlin.math.roundToInt
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -39,10 +45,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -56,15 +60,15 @@ import com.vortex.retrocamera.film.PhotoGrade
 import com.vortex.retrocamera.video.VideoPhase
 import com.vortex.retrocamera.CameraLevelView
 
-internal val Violet = Color(0xFFA461FF)
-internal val Ember = Color(0xFFFFC289)
-internal val Surface = Color(0xFF17161C)
-internal val Graphite = Color(0xFF0D0C10)
-internal val Rim = Color(0xFF36343F)
-internal val VioletLight = Color(0xFFD1ABFF)
-internal val Pearl = Color(0xFFF8F4FB)
-internal val Muted = Color(0xFFB5B1BF)
-internal val BlackGlass = Color(0xCE101015)
+internal val Gold = Color(0xFFFFB006)
+internal val Ember = Color(0xFFFFB706)
+internal val Surface = Color(0xFF1A1918)
+internal val Graphite = Color(0xFF090908)
+internal val Rim = Color(0xFF37332F)
+internal val GoldSoft = Color(0xFFFFCB66)
+internal val Pearl = Color(0xFFF2EEE5)
+internal val Muted = Color(0xFFB9B3AB)
+internal val BlackGlass = Color(0xAD12110F)
 
 data class HistogramRgb(
     val red: List<Int> = emptyList(),
@@ -92,6 +96,8 @@ data class CameraUiSnapshot(
     val iso: Int = 400,
     val shutterMs: Long = 8L,
     val busy: Boolean = false,
+    val timerSeconds: Int = 0,
+    val timerRemaining: Int = 0,
     val filmPreviews: Map<Int, Bitmap> = emptyMap(),
     val histogram: HistogramRgb = HistogramRgb(),
     val count: Int = 0,
@@ -140,237 +146,265 @@ internal enum class CameraPanel(val title: String) {
     PRO("Exposição"), EFFECTS("Efeitos"), OPTIONS("Preferências"), WB("Balanço de branco")
 }
 
-@Composable
-fun VortexCameraScreen(
-    preview: PreviewView, gallery: ImageView, snapshot: CameraUiSnapshot, actions: CameraUiActions
+@Composable fun VortexCameraScreen(
+    preview: PreviewView, snapshot: CameraUiSnapshot, actions: CameraUiActions
 ) {
     var panel by rememberSaveable { mutableStateOf<CameraPanel?>(null) }
     var grid by rememberSaveable { mutableStateOf(true) }
-    var meters by rememberSaveable { mutableStateOf(true) }
+    var meters by rememberSaveable { mutableStateOf(false) }
+    var samples by rememberSaveable { mutableStateOf(false) }
     val video = snapshot.mode == "Vídeo"
     val active = video && snapshot.videoPhase in setOf(VideoPhase.RECORDING, VideoPhase.PAUSED,
         VideoPhase.PREPARING, VideoPhase.FINALIZING)
-    val showFilms = panel == CameraPanel.FILTERS && !video
-    DisposableEffect(showFilms) {
-        if (showFilms) actions.filtersVisible(true)
-        onDispose { if (showFilms) actions.filtersVisible(false) }
+    val kitOpen = panel in listOf(CameraPanel.BODY,CameraPanel.LENS,CameraPanel.FILTERS)
+    val liveSamples = kitOpen && samples && !video
+    DisposableEffect(liveSamples) {
+        if (liveSamples) actions.filtersVisible(true)
+        onDispose { if (liveSamples) actions.filtersVisible(false) }
     }
-    fun toggle(next: CameraPanel) {
-        panel = if (panel == next) null else next
+    fun toggle(next: CameraPanel) { panel = if (panel == next) null else next }
+    val choose: (String) -> Unit = { name ->
+        if (!active && !snapshot.busy) {
+            if (name != "Noite" || !snapshot.night) actions.chooseMode(name)
+            panel = if (name == "Pro") CameraPanel.PRO else null
+        }
+    }
+    val feedback = LocalHapticFeedback.current
+    val shoot = {
+        panel = null
+        feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (video) actions.toggleVideoRecording() else actions.takePhoto()
     }
     BackHandler(enabled = panel != null) { panel = null }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Graphite).safeDrawingPadding()) {
-        val landscape = maxWidth > maxHeight
-        val small = if (landscape) maxHeight < 365.dp else maxHeight < 700.dp
-        val gap = if (small) 4.dp else 10.dp
-        val railWidth = if (landscape) minOf(336.dp, maxWidth * .47f) else 0.dp
-        val dockHeight = (if (small) 176.dp else 202.dp)
-        val header = 50.dp
-        val finger = LocalHapticFeedback.current
-        val onMode: (String) -> Unit = { name ->
-            if (!snapshot.busy && !active) {
-                when (name) {
-                    "Retrô" -> {
-                        if (video) actions.chooseMode("Foto")
-                        toggle(CameraPanel.FILTERS)
-                    }
-                    "Pro" -> {
-                        actions.chooseMode(name)
-                        toggle(CameraPanel.PRO)
-                    }
-                    else -> {
-                        panel = null
-                        actions.chooseMode(name)
-                    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Graphite).safeDrawingPadding(),
+        contentAlignment = Alignment.Center) {
+        val wide = maxWidth > maxHeight
+        val h = maxHeight
+        val w = if(wide) maxWidth else minOf(maxWidth,h*.635f)
+        val unit = minOf(w/852f,h/1710f)
+        val crown = if(wide) minOf(75.dp,h*.2f) else unit*227f
+        val base = if(wide) minOf(121.dp,h*.32f) else unit*292f
+        val shelf = if(wide) minOf(141.dp,h*.38f) else unit*288f
+        val margin = if(wide) 12.dp else w*(60f/852f)
+        val deck = if(wide) minOf(348.dp,w*.415f) else w*(736f/852f)
+        val bottom = if(wide) 9.dp else base+shelf+unit*37f
+        val right = if(wide) deck+24.dp else margin
+        val glassW = (w-margin-right).coerceAtLeast(40.dp)
+        val glassH = (h-crown-bottom).coerceAtLeast(40.dp)
+        val mode = if(snapshot.night) "Noite" else snapshot.mode
+        Box(Modifier.size(w,h)) {
+            CameraShell(crown,base,wide)
+            CameraCrown(snapshot.count,mode,!active && !snapshot.busy,
+                { toggle(CameraPanel.OPTIONS) },Modifier.align(Alignment.TopCenter)
+                    .width(if(wide) minOf(w,415.dp) else w).height(crown))
+            Box(Modifier.offset(x=margin,y=crown).size(glassW,glassH),contentAlignment=Alignment.Center) {
+                val ratio = if(video) { if(wide) 16f/9f else 9f/16f } else snapshot.kit.body.aspect(wide)
+                val radius = RoundedCornerShape(13.dp)
+                Box(Modifier.aspectRatio(ratio).drawBehind {
+                    val pad=5.dp.toPx()
+                    drawRoundRect(Brush.verticalGradient(listOf(Color(0xff4b4742),Color.Black,
+                        Color(0xff45413e))),Offset(-pad,-pad),
+                        Size(size.width+2*pad,size.height+2*pad),CornerRadius(17.dp.toPx()))
+                    drawRoundRect(Color(0xff0a0909),Offset(1-pad,1-pad),
+                        Size(size.width+2*pad-2,size.height+2*pad-2),CornerRadius(16.dp.toPx()))
+                }.clip(radius).background(Color.Black)) {
+                    AndroidView(factory={preview},modifier=Modifier.fillMaxSize().testTag("camera_preview"))
+                    Finder(snapshot,actions,grid,meters,video,::toggle)
                 }
             }
-        }
-        // The camera surface never moves when opening or closing a selector.
-        Box(Modifier.fillMaxSize().padding(
-            top = header, bottom = if (landscape) gap else dockHeight,
-            start = gap, end = gap + railWidth
-        ), contentAlignment = Alignment.Center) {
-            val aspect = if (video) { if (landscape) 16f / 9 else 9f / 16 }
-                else snapshot.kit.body.aspect(landscape)
-            Box(Modifier.aspectRatio(aspect).clip(RoundedCornerShape(13.dp)).background(Color.Black)
-                .border(1.dp, Rim, RoundedCornerShape(13.dp))) {
-                AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize().testTag("camera_preview"))
-                if (grid) CameraGrid(Modifier.fillMaxSize())
-                Canvas(Modifier.fillMaxSize()) {
-                    val fx = snapshot.focusX
-                    val fy = snapshot.focusY
-                    if (fx != null && fy != null) {
-                        val p = Offset(size.width * fx, size.height * fy)
-                        drawCircle(Color.Black.copy(alpha = .32f), 24.dp.toPx(), p, style = Stroke(3.dp.toPx()))
-                        drawCircle(VioletLight, 24.dp.toPx(), p, style = Stroke(1.7.dp.toPx()))
-                        drawCircle(Pearl, 2.dp.toPx(), p)
-                    } else {
-                        val arm = 6.dp.toPx()
-                        val color = Color.White.copy(alpha = .66f)
-                        drawLine(color, center - Offset(arm, 0f), center + Offset(arm, 0f), 1.dp.toPx())
-                        drawLine(color, center - Offset(0f, arm), center + Offset(0f, arm), 1.dp.toPx())
-                    }
-                }
-                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                    Row(Modifier.background(BlackGlass, RoundedCornerShape(9.dp))
-                        .clickable { toggle(CameraPanel.FOCUS) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        VortexGlyph("Foco", 16.dp, color = VioletLight)
-                        Text(if (snapshot.manualFocus) " MF" else " AF", color = Pearl, fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold)
-                    }
-                    if (!video && meters) RgbHistogram(snapshot.histogram)
-                }
-                if (meters && snapshot.mode == "Pro") AndroidView(factory = { CameraLevelView(it) },
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(49.dp))
-                if (snapshot.photosRendering > 0 || snapshot.busy) {
-                    Text(if (snapshot.busy && snapshot.night) "Segure firme" else if (snapshot.busy)
-                        "Capturando" else "Revelando · ${snapshot.photosRendering}",
-                        Modifier.align(Alignment.TopCenter).padding(top = 54.dp)
-                            .background(BlackGlass, CircleShape).padding(horizontal = 13.dp, vertical = 6.dp)
-                            .testTag("photo_processing_status"), fontSize = 11.sp, color = Ember)
-                }
-                ZoomStrip(snapshot, actions, Modifier.align(Alignment.BottomCenter).padding(10.dp))
-                val print = snapshot.reveal
-                val kit = snapshot.revealKit
-                if (!video && print != null && kit != null && panel == null) {
-                    key(print) {
-                        var entered by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) { entered = true }
-                        val size by animateFloatAsState(if (entered) 1f else .70f, tween(230), label = "print")
-                        Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 60.dp)
-                            .scale(size).rotate(-5f).shadow(6.dp).background(Color(0xFFF8F5EC))
-                            .clickable { actions.openGallery() }.padding(5.dp).width(92.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(print.asImageBitmap(), "Foto salva", Modifier.fillMaxWidth().height(96.dp),
-                                contentScale = ContentScale.Crop)
-                            Text(kit.film, Modifier.padding(top = 4.dp), color = Graphite, fontSize = 9.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
-                        }
-                    }
-                }
+            val deckX=if(wide) w-deck-10.dp else (w-deck)/2f
+            val deckY=if(wide) crown+(h-crown-base-shelf)/2f else h-base-shelf
+            Box(Modifier.offset(x=deckX,y=deckY).size(deck,shelf)) {
+                if (video) VideoTools(snapshot,actions,active)
+                else KitStrip(snapshot,panel,::toggle)
             }
-        }
-        Row(Modifier.fillMaxWidth().height(header).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            VortexMark(Modifier.size(27.dp))
-            Text("VORTEX", fontSize = 15.sp, fontWeight = FontWeight.Black, color = Pearl,
-                letterSpacing = 1.8.sp, maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            if (!video) {
-                RollMeter(snapshot.count)
-                Spacer(Modifier.weight(1f))
-                IconKey("Flash", "Flash ${snapshot.flash}", actions.cycleFlash,
-                    if (snapshot.flash != "OFF") Ember else Pearl, badge = when(snapshot.flash) {
-                        "AUTO" -> "A"
-                        "ON" -> "+"
-                        else -> "×"
-                    })
-            } else {
-                Text("MP4", color = Ember, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.weight(1f))
-            }
-            IconKey("Grade", "Grade de composição", { grid = !grid }, if (grid) VioletLight else Muted)
-            IconKey("Ajustes", "Ajustes da câmera", {
-                toggle(if (video) CameraPanel.FOCUS else CameraPanel.OPTIONS)
-            }, if (panel == CameraPanel.OPTIONS) VioletLight else Pearl)
-        }
-        Column(
-            (if (landscape) Modifier.align(Alignment.CenterEnd).width(railWidth).padding(top = header)
-                else Modifier.align(Alignment.BottomCenter).fillMaxWidth())
-                .height(dockHeight).padding(horizontal = if (small) 6.dp else 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly
-        ) {
-            if (video) VideoTools(snapshot, actions, active) else
-                KitStrip(snapshot, panel, small, ::toggle)
-            Row(Modifier.fillMaxWidth().height(if (small) 72.dp else 86.dp).testTag("shutter_dock"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Surface)
-                    .border(1.dp, Rim, RoundedCornerShape(12.dp)).clickable(enabled = !active && !snapshot.busy,
-                        onClick = actions.openGallery).testTag("open_gallery")) {
-                    AndroidView(factory = { gallery }, modifier = Modifier.fillMaxSize().padding(3.dp))
-                }
-                IconKey("Foco", "Foco", { toggle(CameraPanel.FOCUS) },
-                    if (snapshot.manualFocus || panel == CameraPanel.FOCUS) VioletLight else Muted)
-                Shutter(video, active, !snapshot.busy && snapshot.videoPhase != VideoPhase.PREPARING &&
-                    snapshot.videoPhase != VideoPhase.FINALIZING, small) {
-                    panel = null
-                    finger.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (video) actions.toggleVideoRecording() else actions.takePhoto()
-                }
-                if (video) {
-                    IconKey(if (snapshot.videoPhase == VideoPhase.PAUSED) "Retomar" else "Pausar",
-                        "Pausar ou retomar", actions.pauseResumeVideo, if (active) Pearl else Rim,
-                        enabled = snapshot.videoPhase == VideoPhase.PAUSED || snapshot.videoPhase == VideoPhase.RECORDING)
+            val dockW=if(wide) deck else w
+            val side=minOf(base*.525f,dockW*.151f).coerceAtLeast(44.dp)
+            val shutter=minOf(base*.833f,dockW*.268f)
+            Box(Modifier.offset(x=if(wide) deckX else 0.dp, y=if(wide) deckY+shelf else h-base)
+                .size(dockW,base).testTag("shutter_dock"), contentAlignment=Alignment.Center) {
+                val dx = dockW*.345f
+                RoundKey("Album","Abrir galeria","open_gallery",!active && !snapshot.busy,
+                    Modifier.offset(x=-dx).size(side),actions.openGallery)
+                Shutter(video,active,!snapshot.busy && snapshot.videoPhase != VideoPhase.PREPARING &&
+                    snapshot.videoPhase != VideoPhase.FINALIZING,Modifier.size(shutter),shoot)
+                if (active) {
+                    RoundKey(if(snapshot.videoPhase==VideoPhase.PAUSED) "Retomar" else "Pausar",
+                        "Pausar ou retomar","video_pause",snapshot.videoPhase==VideoPhase.RECORDING ||
+                            snapshot.videoPhase==VideoPhase.PAUSED,Modifier.offset(x=dx).size(side),
+                        actions.pauseResumeVideo)
                 } else {
-                    IconKey("Retrô", "Efeitos do filme", { toggle(CameraPanel.EFFECTS) },
-                        if (panel == CameraPanel.EFFECTS) VioletLight else Muted)
-                }
-                Box(Modifier.size(48.dp).background(Surface, CircleShape).border(1.dp, Rim, CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    IconKey("Virar", "Alternar câmera", actions.switchLens, if (active) Rim else Pearl,
-                        enabled = !active && !snapshot.busy)
+                    RoundKey("Foto","Alternar câmera","flip_camera",!snapshot.busy,
+                        Modifier.offset(x=dx).size(side),actions.switchLens)
                 }
             }
-            Row(Modifier.fillMaxWidth().height(if (small) 44.dp else 48.dp).testTag("mode_navigation"),
-                verticalAlignment = Alignment.CenterVertically) {
-                listOf("Retrô", "Vídeo", "Foto", "Pro", "Noite").forEach { name ->
-                    val chosen = when {
-                        panel == CameraPanel.FILTERS -> name == "Retrô"
-                        snapshot.night -> name == "Noite"
-                        else -> name == snapshot.mode
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
-                        .testTag("mode_" + name.lowercase())
-                        .semantics {
-                            selected = chosen
-                            if (name == "Retrô") contentDescription = "Abrir filtros retrô"
-                        }.clickable(enabled = !active && !snapshot.busy, role = Role.Tab) { onMode(name) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Text(name, color = if (chosen) VioletLight else Muted,
-                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp, maxLines = 1)
-                        Spacer(Modifier.height(5.dp))
-                        Box(Modifier.width(16.dp).height(2.dp).background(
-                            if (chosen) Violet else Color.Transparent, CircleShape))
+            val open = panel
+            if (open != null) {
+                val room = if(wide) glassH else glassH+unit*19f
+                Box(Modifier.offset(x=margin,y=crown).size(glassW,room),contentAlignment=Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth().heightIn(max=minOf(room,410.dp)).testTag("expanded_panel")) {
+                        if(kitOpen) KitCatalog(snapshot,actions,open,samples,
+                            { samples=!samples },{ panel=it },{ panel=null })
+                        else KitPanel(open,snapshot,actions,wide,meters,{ meters=!meters },
+                            grid,{ grid=!grid },choose,{panel=it},{panel=null})
                     }
                 }
-            }
-        }
-        val open = panel
-        if (open != null) {
-            val available = if (landscape) maxHeight - header else maxHeight - header - dockHeight
-            val limit = minOf(available - 8.dp, if (landscape) 290.dp else maxHeight * .43f)
-            Box(Modifier.align(Alignment.BottomCenter).padding(start = gap, end = gap + railWidth,
-                bottom = if (landscape) gap else dockHeight + 2.dp)
-                .widthIn(max = 530.dp).fillMaxWidth().heightIn(max = limit.coerceAtLeast(60.dp))
-                .testTag("expanded_panel")) {
-                KitPanel(open, snapshot, actions, landscape, meters, { meters = !meters },
-                    change = { panel = it }, close = { panel = null })
             }
         }
     }
 }
 
-@Composable private fun RollMeter(total: Int) {
-    val counter = FilmCounter(total)
-    Column(Modifier.width(73.dp).semantics {
-        contentDescription = "Rolo ${counter.roll}, ${counter.exposed} de 36, $total fotos salvas"
-    }.testTag("roll_meter"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("%02d / 36".format(counter.exposed), color = Ember, fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = .8.sp, maxLines = 1)
-        Spacer(Modifier.height(3.dp))
-        Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-            val step = size.width / 36
-            repeat(36) { i ->
-                drawRect(if (i < counter.exposed) Ember else Color(0xFF5B5157),
-                    Offset(step * i, 0f), Size(step * .55f, size.height * if (i % 6 == 0) 1f else .65f))
+@Composable private fun Finder(s:CameraUiSnapshot,a:CameraUiActions,grid:Boolean,meters:Boolean,
+    video:Boolean,toggle:(CameraPanel)->Unit) {
+    Box(Modifier.fillMaxSize()) {
+        if(grid) CameraGrid(Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            val margin=10.dp.toPx()
+            val arm=minOf(18.dp.toPx(),size.minDimension*.065f)
+            for(i in listOf(-1,1)) for(j in listOf(-1,1)) {
+                val origin=Offset(if(i>0) margin else size.width-margin,
+                    if(j>0) margin else size.height-margin)
+                for(end in listOf(origin+Offset(i*arm,0f),origin+Offset(0f,j*arm))) {
+                    drawLine(Color(0x52000000),origin,end,2.6.dp.toPx())
+                    drawLine(Pearl,origin,end,1.4.dp.toPx())
+                }
+            }
+            val x=s.focusX
+            val y=s.focusY
+            if (x!=null && y!=null) {
+                val p=Offset(size.width*x,size.height*y)
+                drawCircle(Color(0x66000000),27.dp.toPx(),p,style=Stroke(3.dp.toPx()))
+                drawCircle(Ember,27.dp.toPx(),p,style=Stroke(1.4.dp.toPx()))
+                drawLine(Ember,p-Offset(6.dp.toPx(),0f),p+Offset(6.dp.toPx(),0f),1.dp.toPx())
+                drawLine(Ember,p-Offset(0f,6.dp.toPx()),p+Offset(0f,6.dp.toPx()),1.dp.toPx())
+            }
+        }
+        if (!video) {
+            FinderScale(s,a,Modifier.align(Alignment.TopCenter).padding(top=6.dp))
+            Text("%.1f".format(java.util.Locale.US,s.grade.brightness*2f),
+                Modifier.align(Alignment.TopEnd).padding(top=14.dp,end=16.dp),
+                color=Pearl,style=engraved,fontSize=10.sp)
+            Column(Modifier.align(Alignment.TopStart).padding(top=25.dp,start=2.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                Box(Modifier.size(40.dp).clip(CircleShape).testTag("flash_control")
+                    .clickable(onClick=a.cycleFlash).semantics { contentDescription="Flash "+s.flash },
+                    contentAlignment=Alignment.Center) {
+                    val tint=if(s.flash=="OFF") Pearl else Ember
+                    Box(Modifier.size(22.dp).background(BlackGlass,CircleShape)
+                        .border(1.dp,tint,CircleShape),contentAlignment=Alignment.Center) {
+                        VortexGlyph("Flash",15.dp,color=tint)
+                        if(s.flash=="OFF") Canvas(Modifier.fillMaxSize()) {
+                            drawLine(Pearl,Offset(2.dp.toPx(),3.dp.toPx()),
+                                Offset(size.width-2.dp.toPx(),size.height-3.dp.toPx()),1.3.dp.toPx())
+                        }
+                    }
+                    if(s.flash=="AUTO") Text("A",Modifier.align(Alignment.TopEnd),style=engraved,color=Ember,fontSize=10.sp)
+                }
+                Box(Modifier.size(44.dp,36.dp).testTag("date_control")
+                    .clickable { a.setFilmFx("date",if(s.dateStamp) 0f else 1f) }
+                    .semantics { contentDescription="Imprimir data";selected=s.dateStamp },
+                    contentAlignment=Alignment.Center) {
+                    val c=if(s.dateStamp) Ember else Pearl
+                    Text("DATA",Modifier.background(BlackGlass,RoundedCornerShape(4.dp))
+                        .border(.7.dp,c,RoundedCornerShape(4.dp)).padding(horizontal=4.dp,vertical=2.dp),
+                        color=c,fontSize=9.sp,lineHeight=11.sp,fontWeight=FontWeight.Bold)
+                }
+            }
+            if (meters || s.mode=="Pro") Box(Modifier.align(Alignment.TopEnd).padding(top=48.dp,end=12.dp)) {
+                RgbHistogram(s.histogram)
+            }
+            if(s.mode=="Pro" && meters) AndroidView(factory={CameraLevelView(it)},
+                modifier=Modifier.align(Alignment.CenterStart).padding(start=8.dp).size(49.dp))
+            if(s.timerSeconds>0 || s.manualFocus || s.night || s.mode=="Pro") {
+                val label=listOfNotNull(if(s.night) "NOITE" else if(s.mode=="Pro") "PRO" else null,
+                    if(s.manualFocus) "MF" else null,if(s.timerSeconds>0) "${s.timerSeconds}s" else null)
+                Text(label.joinToString(" · "),Modifier.align(Alignment.BottomStart).padding(17.dp)
+                    .background(BlackGlass,CircleShape).clickable { toggle(CameraPanel.OPTIONS) }
+                    .padding(horizontal=10.dp,vertical=5.dp),color=Ember,fontSize=11.sp)
+            }
+        }
+        if(s.zoom!=1f) Text(zoomLabel(s.zoom),Modifier.align(Alignment.BottomCenter).padding(14.dp)
+            .background(BlackGlass,CircleShape).clickable { a.setZoom(1f) }.padding(horizontal=10.dp,vertical=4.dp),
+            color=Pearl,fontSize=12.sp)
+        if (s.photosRendering>0 || s.busy) {
+            Text(when {
+                s.timerRemaining>0 -> s.timerRemaining.toString()
+                s.busy && s.night -> "Segure firme"
+                s.busy -> "Capturando"
+                else -> "Revelando · ${s.photosRendering}"
+            },Modifier.align(Alignment.Center).background(BlackGlass,CircleShape)
+                .padding(horizontal=16.dp,vertical=8.dp).testTag("photo_processing_status"),
+                fontSize=if(s.timerRemaining>0) 27.sp else 13.sp,color=Ember)
+        }
+        val print=s.reveal
+        val kit=s.revealKit
+        if (print!=null && kit!=null && !video && !print.isRecycled) {
+            key(print) {
+                var entered by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { entered=true }
+                val scale by animateFloatAsState(if(entered) 1f else .72f,tween(225),label="reveal")
+                Column(Modifier.align(Alignment.BottomStart).padding(start=20.dp,bottom=41.dp)
+                    .scale(scale).rotate(-5f).shadow(6.dp).background(Pearl)
+                    .clickable { a.openGallery() }.padding(5.dp).width(92.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    Image(print.asImageBitmap(),"Foto salva",Modifier.fillMaxWidth().height(96.dp),contentScale=ContentScale.Crop)
+                    Text(kit.film,Modifier.padding(top=4.dp),color=Graphite,fontSize=9.sp,
+                        maxLines=1,overflow=TextOverflow.Ellipsis,fontFamily=FontFamily.Monospace)
+                }
             }
         }
     }
 }
+
+private val engraved = TextStyle(fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold,
+    shadow=Shadow(Color.Black,Offset(0f,1f),3f))
+
+@Composable private fun FinderScale(s:CameraUiSnapshot,a:CameraUiActions,modifier:Modifier) {
+    val action by rememberUpdatedState(a.setGrade)
+    Box(modifier.fillMaxWidth(.542f).height(42.dp).testTag("light_meter")
+        .semantics {
+            contentDescription="Brilho da fotografia"
+            progressBarRangeInfo=ProgressBarRangeInfo(s.grade.brightness,-1f..1f,11)
+            setProgress { action("brightness",it.coerceIn(-1f,1f)); true }
+        }.pointerInput(Unit) {
+            awaitEachGesture {
+                val down=awaitFirstDown()
+                down.consume()
+                fun adjust(x:Float) {
+                    val step=(((x/size.width-.5f)/.375f)*6).roundToInt().coerceIn(-6,6)
+                    action("brightness",step/6f)
+                }
+                adjust(down.position.x)
+                do {
+                    val event=awaitPointerEvent()
+                    val pointer=event.changes.firstOrNull { it.id==down.id } ?: break
+                    if (pointer.pressed && pointer.position!=pointer.previousPosition) {
+                        pointer.consume()
+                        adjust(pointer.position.x)
+                    }
+                } while(pointer.pressed)
+            }
+        }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val dx=size.width/16f
+            repeat(13) { i ->
+                val x=center.x+dx*(i-6)
+                val p=Offset(x,6.dp.toPx())
+                val q=Offset(x,if(i%3==0) 13.dp.toPx() else 9.dp.toPx())
+                drawLine(Color(0x7a000000),p,q,2.dp.toPx())
+                drawLine(Pearl,p,q,.9.dp.toPx())
+            }
+            val x=center.x+dx*s.grade.brightness*6
+            drawLine(Ember,Offset(x,4.dp.toPx()),Offset(x,15.dp.toPx()),2.3.dp.toPx())
+        }
+        Row(Modifier.fillMaxWidth(.9375f).align(Alignment.TopCenter).padding(top=15.dp)) {
+            for (i in -2..2) Text(if(i>0) "+$i" else i.toString(),Modifier.weight(1f),
+                color=if (i==0 && s.grade.brightness==0f) Ember else Pearl,style=engraved,
+                textAlign=TextAlign.Center,fontSize=9.sp,maxLines=1)
+        }
+    }
+}
+
 
 @Composable internal fun IconKey(icon: String, label: String, action: () -> Unit,
     tint: Color = Pearl, badge: String = "", enabled: Boolean = true) {
@@ -382,55 +416,12 @@ fun VortexCameraScreen(
     }
 }
 
-@Composable private fun Shutter(video: Boolean, active: Boolean, enabled: Boolean, compact: Boolean, shoot: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .91f else 1f, tween(85), label = "shutter")
-    val accent = if (video) Color(0xFFFF465F) else Violet
-    Box(Modifier.size(if (compact) 71.dp else 82.dp).clip(CircleShape)
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button, enabled = enabled, onClick = shoot)
-        .semantics { contentDescription = if (!video) "Fotografar" else if (active) "Finalizar vídeo" else "Gravar vídeo" }
-        .testTag(if (video) "video_record_button" else "shutter_button"), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val radius = size.minDimension / 2f
-            repeat(72) { i ->
-                rotate(i * 5f) {
-                    drawLine(if (i % 3 == 0) Color(0xFF928B9F) else Rim,
-                        Offset(center.x, 0f), Offset(center.x, radius * .075f), .9.dp.toPx())
-                }
-            }
-            drawCircle(accent, radius * .86f, style = Stroke(2.6.dp.toPx()))
-            drawCircle(Brush.verticalGradient(listOf(Color(0xFF26232D), Color(0xFF0D0B11))), radius * .8f)
-        }
-        val button = if (active) RoundedCornerShape(6.dp) else CircleShape
-        Box(Modifier.fillMaxSize(if (active) .34f else .68f).scale(scale).clip(button)
-            .background(Brush.verticalGradient(if (video) listOf(Color(0xFFFF7A80), accent)
-                else listOf(Color.White, if (enabled) Color(0xFFDCD9E5) else Muted))))
-    }
-}
-
 private fun zoomLabel(value: Float): String = (if (value % 1f == 0f) value.toInt().toString()
     else "%.1f".format(value).replace('.', ',')) + "×"
 
-@Composable private fun ZoomStrip(s: CameraUiSnapshot, a: CameraUiActions, modifier: Modifier) {
-    if (s.zoomLevels.size <= 1) return
-    val nearest = s.zoomLevels.minByOrNull { kotlin.math.abs(it - s.zoom) }
-    Row(modifier.clip(CircleShape).background(BlackGlass).horizontalScroll(rememberScrollState()).padding(3.dp)) {
-        s.zoomLevels.forEach { ratio ->
-            val active = ratio == nearest
-            Box(Modifier.height(35.dp).widthIn(min = 38.dp).clip(CircleShape)
-                .background(if (active) Color(0xFF4A3262) else Color.Transparent)
-                .clickable { a.setZoom(ratio) }.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                Text(zoomLabel(if (active) s.zoom else ratio), color = if (active) VioletLight else Pearl,
-                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
 @Composable private fun VideoTools(s: CameraUiSnapshot, a: CameraUiActions, active: Boolean) {
     val seconds = s.videoElapsedMs / 1000L
-    Row(Modifier.fillMaxWidth().height(52.dp).background(Surface, RoundedCornerShape(14.dp))
+    Row(Modifier.fillMaxSize().background(Surface, RoundedCornerShape(9.dp))
         .padding(horizontal = 14.dp).testTag("floating_controls"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(when (s.videoPhase) {
@@ -442,43 +433,7 @@ private fun zoomLabel(value: Float): String = (if (value % 1f == 0f) value.toInt
         }, Modifier.testTag("video_status"), color = if (active) Color(0xFFFF7C85) else Pearl, fontSize = 13.sp)
         Text(if (s.videoAudioEnabled) "Com áudio" else "Sem áudio",
             Modifier.clip(CircleShape).background(Graphite).clickable(enabled = !active, onClick = a.toggleVideoAudio)
-                .padding(horizontal = 12.dp, vertical = 10.dp), color = VioletLight, fontSize = 12.sp)
-    }
-}
-
-@Composable private fun VortexMark(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val outer = size.minDimension * .49f
-        // Six optical blades produce the rotating iris logo of the approved reference.
-        repeat(6) { i ->
-            rotate(i * 60f, center) {
-                val p = Path().apply {
-                    moveTo(center.x + outer * .09f, center.y + outer * .13f)
-                    cubicTo(
-                        center.x - outer * .50f, center.y - outer * .05f,
-                        center.x - outer * .67f, center.y - outer * .60f,
-                        center.x - outer * .25f, center.y - outer * .98f
-                    )
-                    cubicTo(
-                        center.x + outer * .22f, center.y - outer * 1.12f,
-                        center.x + outer * .80f, center.y - outer * .59f,
-                        center.x + outer * .59f, center.y - outer * .35f
-                    )
-                    cubicTo(
-                        center.x + outer * .40f, center.y - outer * .12f,
-                        center.x + outer * .20f, center.y - outer * .01f,
-                        center.x + outer * .09f, center.y + outer * .13f
-                    )
-                    close()
-                }
-                drawPath(p,
-                    Brush.linearGradient(
-                        listOf(Color(0xFFE7A8FF), Color(0xFF9C14EB), Color(0xFF41006F))
-                    )
-                )
-            }
-        }
-        drawCircle(Color(0xFF120419), outer * .16f)
+                .padding(horizontal = 12.dp, vertical = 10.dp), color = GoldSoft, fontSize = 12.sp)
     }
 }
 
@@ -514,7 +469,7 @@ private fun zoomLabel(value: Float): String = (if (value % 1f == 0f) value.toInt
 
 @Composable private fun CameraGrid(modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val line = Color(0x45FFFFFF)
+        val line = Color(0x38FFFFFF)
         for (n in 1..2) {
             drawLine(line, Offset(size.width * n / 3f, 0f),
                 Offset(size.width * n / 3f, size.height), .8.dp.toPx())

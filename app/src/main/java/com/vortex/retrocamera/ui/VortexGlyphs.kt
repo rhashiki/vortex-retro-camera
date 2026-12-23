@@ -33,6 +33,16 @@ fun VortexGlyph(
         fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
             drawLine(color, point(x1, y1), point(x2, y2), stroke, StrokeCap.Round)
         when (type) {
+            "Album" -> {
+                drawRoundRect(color, point(.13f,.23f), Size(w*.75f,h*.62f),
+                    CornerRadius(w*.08f), style=Stroke(stroke))
+                line(.24f,.12f,.77f,.12f)
+                line(.18f,.74f,.39f,.54f)
+                line(.39f,.54f,.53f,.65f)
+                line(.53f,.65f,.69f,.47f)
+                line(.69f,.47f,.86f,.66f)
+                drawCircle(color,w*.052f,point(.34f,.39f))
+            }
             "Foto", "camera", "Captura" -> {
                 val frame = Stroke(stroke)
                 drawRoundRect(color, point(.13f, .27f), Size(w * .74f, h * .56f),

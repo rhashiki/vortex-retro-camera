@@ -52,11 +52,11 @@ class GalleryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = 0xFF0D0C10.toInt()
-        window.navigationBarColor = 0xFF0D0C10.toInt()
+        window.statusBarColor = 0xFF0E0E0E.toInt()
+        window.navigationBarColor = 0xFF0E0E0E.toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF0D0C10.toInt())
+            setBackgroundColor(0xFF0E0E0E.toInt())
         }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -85,7 +85,7 @@ class GalleryActivity : ComponentActivity() {
         })
         label = TextView(this).apply {
             text = "VORTEX  •  ÁLBUM"
-            setTextColor(0xFFD1ABFF.toInt())
+            setTextColor(0xFFFFB006.toInt())
             textSize = 10f
         }
         nameBlock.addView(label)
@@ -98,7 +98,7 @@ class GalleryActivity : ComponentActivity() {
             setPadding(dp(5), dp(5), dp(5), dp(5))
             clipToPadding = false
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            setBackgroundColor(0xFF0D0C10.toInt())
+            setBackgroundColor(0xFF0E0E0E.toInt())
         }
         galleryAdapter = object : BaseAdapter() {
             override fun getCount(): Int = images.size
@@ -107,7 +107,7 @@ class GalleryActivity : ComponentActivity() {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val cell = (convertView as? ImageView) ?: ImageView(this@GalleryActivity).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    setBackgroundColor(0xFF323134.toInt())
+                    setBackgroundColor(0xFF242321.toInt())
                     layoutParams = android.widget.AbsListView.LayoutParams(-1, dp(142))
                 }
                 val uri = images[position]
@@ -143,7 +143,7 @@ class GalleryActivity : ComponentActivity() {
         val empty = TextView(this).apply {
             text = "Suas fotos e vídeos vão aparecer aqui.\nToque em ‹ para voltar à câmera."
             gravity = Gravity.CENTER
-            setTextColor(0xFFC8C2D2.toInt())
+            setTextColor(0xFFC8C6C2.toInt())
             textSize = 15f
         }
         root.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -242,8 +242,8 @@ class GalleryActivity : ComponentActivity() {
             setPadding(dp(10), dp(9), dp(10), dp(9))
             gravity = Gravity.CENTER
             textSize = 12f
-            setTextColor(0xFFFFD3A7.toInt())
-            setBackgroundColor(0xFF1D1923.toInt())
+            setTextColor(0xFFFFC34F.toInt())
+            setBackgroundColor(0xFF1E1C19.toInt())
         }
         root.addView(gear, LinearLayout.LayoutParams(-1, -2))
         val controls = LinearLayout(this).apply {

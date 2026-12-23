@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
     private var mode = Mode.FOTO
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var timerSeconds = 0
+    private var timerRemaining = 0
     private var saving = false
     private var photoTimerPending = false
     private var capture: ImageCapture? = null
@@ -237,9 +238,6 @@ class MainActivity : ComponentActivity() {
                 warmth = state.getFloat("warmth")
             )
         }
-        // The Compose UI has no timer toggle yet. Never restore an invisible
-        // legacy 3s/10s countdown that makes the shutter look unresponsive.
-        timerSeconds = 0
         buildInterface()
         installComposeInterface()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -247,18 +245,6 @@ class MainActivity : ComponentActivity() {
         } else cameraPermission.launch(Manifest.permission.CAMERA)
     }
 
-    /**
-     * Premium UI v2: camera-first, edge-to-edge and adaptive by orientation.
-     *
-     * Essential controls are pinned to a top rail (or right rail in landscape)
-     * and cannot be pushed off-screen by Pro controls, film chips or panels.
-     * Secondary settings live in scrollable bottom sheets.
-     */
-    /**
-     * Compose is the visual layer only. The existing Activity retains the
-     * CameraX/Camera2 session, OEM Night extension, film engine and gallery.
-     * Bridge Views are constructed once, then detached and reused in Compose.
-     */
     private fun installComposeInterface() {
         (previewView.parent as? ViewGroup)?.removeView(previewView)
         (galleryThumb.parent as? ViewGroup)?.removeView(galleryThumb)
@@ -269,7 +255,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             VortexCameraScreen(
                 preview = previewView,
-                gallery = galleryThumb,
                 snapshot = composeState.value,
                 actions = CameraUiActions(
                     takePhoto = { takePhoto() },
@@ -281,6 +266,7 @@ class MainActivity : ComponentActivity() {
                             toast("Os efeitos analógicos de vídeo ainda não são gravados no MP4.")
                         } else {
                             when (key) {
+                                "timer" -> if (!photoTimerPending) timerSeconds = value.toInt().takeIf { it == 3 || it == 10 } ?: 0
                                 "grain" -> grainStrength = value.coerceIn(0f, 3f)
                                 "burn" -> burnChance = value.coerceIn(0f, 1f)
                                 "date" -> {
@@ -448,7 +434,9 @@ class MainActivity : ComponentActivity() {
             manualExposureAvailable = manual?.supportsManualSensor == true && !nightMode,
             iso = iso,
             shutterMs = exposureNs / 1_000_000L,
-            busy = saving,
+            busy = saving || photoTimerPending,
+            timerSeconds = timerSeconds,
+            timerRemaining = timerRemaining,
             count = count,
             videoPhase = videoRecorder.state.phase,
             videoElapsedMs = videoRecorder.state.elapsedMs,
@@ -2247,15 +2235,24 @@ class MainActivity : ComponentActivity() {
             photoTimerPending = true
             saveLabel.text = "TEMPORIZADOR · ${timerSeconds}s"
             shutterButton.isEnabled = false
-            if (composeInstalled) composeState.value = composeState.value.copy(busy = true)
-            handler.postDelayed({
-                photoTimerPending = false
-                if (!isDestroyed && !isFinishing &&
-                    (mode == Mode.FOTO || mode == Mode.PRO)) {
-                    shutterButton.isEnabled = true
-                    captureNow(imageCapture)
+            timerRemaining = timerSeconds
+            if (composeInstalled) syncCompose()
+            fun tick() {
+                if (isFinishing || isDestroyed || !photoTimerPending) return
+                timerRemaining--
+                if (timerRemaining > 0) {
+                    if (composeInstalled) syncCompose()
+                    handler.postDelayed({ tick() }, 1000L)
+                    return
                 }
-            }, timerSeconds * 1000L)
+                photoTimerPending = false
+                shutterButton.isEnabled = true
+                if ((mode == Mode.FOTO || mode == Mode.PRO) && capture === imageCapture &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    captureNow(imageCapture)
+                } else if (composeInstalled) syncCompose()
+            }
+            handler.postDelayed({ tick() }, 1000L)
         } else captureNow(imageCapture)
     }
 

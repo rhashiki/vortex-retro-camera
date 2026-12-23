@@ -12,7 +12,7 @@ on_exit() {
 trap on_exit EXIT
 
 gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-PACKAGE="com.vortex.retrocamera.lab"
+PACKAGE="com.vortex.retrocamera.analog"
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant "$PACKAGE" android.permission.CAMERA
 adb logcat -c
@@ -35,7 +35,7 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 root = ET.parse("vortex-window.xml").getroot()
-node = next((n for n in root.iter("node") if "Abrir filtros retrô" in n.get("content-desc", "")), None)
+node = next((n for n in root.iter("node") if "Filme, ORIGINAL" in n.get("content-desc", "")), None)
 if node is None:
     raise AssertionError("Botão de filtros Retrô não encontrado na árvore de acessibilidade")
 bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
@@ -75,6 +75,9 @@ save("cameras")
 tap("Lente, Cristal")
 save("lentes")
 tap("Fechar painel")
+tap("Alavanca de modos e ajustes")
+save("ajustes")
+tap("Fechar painel")
 adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
 try:
     adb("shell", "settings", "put", "system", "user_rotation", "1")
@@ -99,7 +102,7 @@ if "feature:android.hardware.camera" in features or "feature:android.hardware.ca
     if "1 de 36" in xml:
         print("Vortex capture check: JPEG saved and counter advanced")
     else:
-        print("::warning::Emulator did not confirm an image from the camera")
+        raise AssertionError("Emulator did not confirm an image from the camera")
 else:
     print("::notice::This AVD has no camera. Running bitmap and layout tests only.")
 PY

@@ -22,6 +22,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -46,7 +54,7 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
     .removePrefix("FUJI ").replace("FUJICOLOR ", "").removePrefix("SONY ")
 
 @Composable internal fun KitStrip(
-    s: CameraUiSnapshot, panel: CameraPanel?, compact: Boolean, toggle: (CameraPanel) -> Unit
+    s: CameraUiSnapshot, panel: CameraPanel?, toggle: (CameraPanel) -> Unit
 ) {
     val kit = s.kit
     val parts = listOf(
@@ -54,115 +62,246 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
         Triple(CameraPanel.LENS, kit.lens.label, kit.lens.ordinal),
         Triple(CameraPanel.FILTERS, shortFilm(kit.film), kit.index)
     )
-    Row(Modifier.fillMaxWidth().height(if (compact) 53.dp else 61.dp)
-        .clip(RoundedCornerShape(15.dp)).background(Brush.verticalGradient(listOf(Color(0xFF242329), Surface)))
-        .border(1.dp, Rim, RoundedCornerShape(15.dp)).padding(3.dp).testTag("floating_controls"),
-        verticalAlignment = Alignment.CenterVertically) {
-        parts.forEachIndexed { i, (part, label, index) ->
-            if (i != 0) Spacer(Modifier.width(1.dp).height(28.dp).background(Rim))
-            val current = part == panel
-            Row(Modifier.weight(if (i == 2) 1.16f else 1f).fillMaxHeight().clip(RoundedCornerShape(11.dp))
-                .background(if (current) Color(0xFF402956) else Color.Transparent)
-                .testTag("kit_" + part.name.lowercase())
-                .semantics { contentDescription = "${part.title}, $label"; selected = current }
-                .clickable(role = Role.Button) { toggle(part) }
-                .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center) {
-                Hardware(part, index, if (compact) 25.dp else 30.dp)
-                Spacer(Modifier.width(5.dp))
-                Column(Modifier.widthIn(min = 40.dp)) {
-                    Text(part.title.uppercase(), maxLines = 1, fontSize = 9.sp,
-                        letterSpacing = .7.sp, color = if (current) VioletLight else Muted)
-                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Pearl,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("floating_controls")) {
+        val w=maxWidth
+        val h=maxHeight
+        parts.forEachIndexed { i,(part,label,index) ->
+            val current=part==panel
+            val shape=RoundedCornerShape(8.dp)
+            Box(Modifier.offset(x=w*(i*253f/736f)).fillMaxHeight().width(w*(230f/736f))
+                .drawBehind {
+                    val rim=3.dp.toPx()
+                    drawRoundRect(Brush.verticalGradient(listOf(Color(0xff5c564f),Color.Black,Color(0xff49463e))),
+                        Offset(-rim,-rim),Size(size.width+rim*2,size.height+rim*2),CornerRadius(10.dp.toPx()))
+                    drawRoundRect(Color.Black,Offset(1-rim,1-rim),Size(size.width+rim*2-2,size.height+rim*2-2),
+                        CornerRadius(9.dp.toPx()))
+                }.clip(shape).background(Brush.verticalGradient(listOf(Color(0xff211f1d),Color(0xff181715))))
+                .border(.8.dp,if (current) Gold else Color(0xff393632),shape)
+                .testTag("kit_"+part.name.lowercase())
+                .semantics { contentDescription="${part.title}, $label"; selected=current }
+                .clickable(role=Role.Button) { toggle(part) },contentAlignment=Alignment.Center) {
+                val tight=h<108.dp
+                Text(part.title.uppercase(),Modifier.offset(y=-h*.375f),
+                    color=Pearl,letterSpacing=1.45.sp,fontWeight=FontWeight.Medium,
+                    fontSize=if(tight) 8.sp else 9.sp,maxLines=1)
+                Text(label,Modifier.offset(y=-h*.229f).padding(horizontal=3.dp),
+                    color=GoldSoft,fontSize=if(tight) 10.sp else 11.sp,fontWeight=FontWeight.Bold,
+                    maxLines=1,overflow=TextOverflow.Ellipsis)
+                Canvas(Modifier.offset(y=-h*.081f).size(7.dp,4.dp)) {
+                    drawPath(Path().apply {
+                        moveTo(0f,0f);lineTo(size.width,0f);lineTo(center.x,size.height);close()
+                    },if(current) Gold else Color(0xff847970))
+                }
+                Box(Modifier.offset(y=h*.218f),contentAlignment=Alignment.Center) {
+                    Hardware(part,index,minOf(w*.226f,h*when(i) {0->.595f;1->.53f;else->.493f}))
                 }
             }
         }
     }
 }
 
+@Composable private fun ShelfTitle(part:CameraPanel,number:Int,total:Int,focused:Boolean) {
+    Row(Modifier.fillMaxWidth().height(22.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(part.title.uppercase(),fontSize=9.sp,letterSpacing=1.6.sp,
+            color=if(focused) Pearl else Muted,fontFamily=FontFamily.Monospace)
+        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.weight(1f).height(.7.dp).background(Rim))
+        Spacer(Modifier.width(9.dp))
+        Text("%02d".format(number+1),fontSize=12.sp,color=GoldSoft,fontWeight=FontWeight.Bold)
+        Text(" / %02d".format(total),fontSize=10.sp,color=Muted)
+    }
+}
+
+@Composable private fun Selection(
+    part:CameraPanel, index:Int, caption:String, chosen:Boolean, modifier:Modifier,
+    sample:android.graphics.Bitmap?=null, favorite:Boolean=false
+) {
+    Box(modifier.height(67.dp).padding(1.dp),contentAlignment=Alignment.TopCenter) {
+        Box(Modifier.fillMaxWidth().height(55.dp).clip(RoundedCornerShape(8.dp))
+            .border(if(chosen) 1.3.dp else .5.dp,if(chosen) Gold else Color.Transparent,
+                RoundedCornerShape(8.dp)).background(if(chosen) Color(0xff26231f) else Color.Transparent),
+            contentAlignment=Alignment.Center) {
+            if(sample!=null && !sample.isRecycled)
+                Image(sample.asImageBitmap(),null,Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(5.dp)),
+                    contentScale=ContentScale.Crop)
+            else Box(Modifier.alpha(if(chosen) 1f else .64f)) {
+                Hardware(part,index,if(part==CameraPanel.BODY) 56.dp else 44.dp)
+            }
+            if (favorite) Text("★",Modifier.align(Alignment.TopEnd).background(BlackGlass,CircleShape)
+                .padding(horizontal=3.dp),color=Ember,fontSize=10.sp)
+        }
+        Text(caption,Modifier.align(Alignment.BottomCenter).clip(RoundedCornerShape(7.dp))
+            .background(if(chosen) Gold else Color.Transparent).padding(horizontal=4.dp,vertical=2.dp),
+            color=if(chosen) Color.Black else Muted,fontWeight=if(chosen) FontWeight.Bold else FontWeight.Normal,
+            maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=9.sp,lineHeight=11.sp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable internal fun KitCatalog(
+    s:CameraUiSnapshot, a:CameraUiActions, open:CameraPanel, samples:Boolean,
+    toggleSamples:()->Unit, focus:(CameraPanel)->Unit, close:()->Unit
+) {
+    val kit=s.kit
+    val order=remember(s.favorites) { orderedFilms(s.favorites) }
+    val haptic=LocalHapticFeedback.current
+    val first=(order.indexOf(kit.index)-1).coerceAtLeast(0)
+    val list=rememberLazyListState(initialFirstVisibleItemIndex=first)
+    LaunchedEffect(order) { list.scrollToItem(first) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xfa10100f))
+        .border(.7.dp,Rim,RoundedCornerShape(10.dp)).padding(start=10.dp,end=10.dp,bottom=10.dp)) {
+        Row(Modifier.fillMaxWidth().height(41.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text("VORTEX  /  35",Modifier.weight(1f).testTag("panel_title"),
+                fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp,color=Pearl,maxLines=1)
+            Box(Modifier.height(40.dp).clickable(onClick=toggleSamples).padding(horizontal=7.dp)
+                .testTag("show_samples").semantics { selected=samples },contentAlignment=Alignment.Center) {
+                Text(if(samples) "Rolos" else "Prévia",color=GoldSoft,fontSize=12.sp)
+            }
+            val liked=kit.film in s.favorites
+            Box(Modifier.size(40.dp).testTag("favorite_current").semantics {
+                contentDescription=if(liked) "Remover dos favoritos" else "Favoritar filme"
+                selected=liked
+            }.clickable { a.favorite(kit.film) },contentAlignment=Alignment.Center) {
+                Text(if(liked) "★" else "☆",color=if(liked) Gold else Pearl,fontSize=20.sp)
+            }
+            IconKey("Fechar","Fechar painel",close)
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            for (part in listOf(CameraPanel.BODY,CameraPanel.LENS)) {
+                val body=part==CameraPanel.BODY
+                val labels=if(body) CameraBody.entries.map { it.label } else LensProfile.entries.map { it.label }
+                val current=if(body) kit.body.ordinal else kit.lens.ordinal
+                ShelfTitle(part,current,labels.size,open==part)
+                Row(Modifier.fillMaxWidth().testTag(if(body) "body_panel" else "lens_panel"),
+                    horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    labels.forEachIndexed { i,label ->
+                        val chosen=i==current
+                        Selection(part,i,label,chosen,Modifier.weight(1f).testTag(part.name.lowercase()+"_$i")
+                            .semantics { selected=chosen;contentDescription=label }
+                            .clickable {
+                                focus(part)
+                                a.selectKit(if(body) kit.copy(body=CameraBody.entries[i])
+                                    else kit.copy(lens=LensProfile.entries[i]))
+                            })
+                    }
+                }
+            }
+            ShelfTitle(CameraPanel.FILTERS,order.indexOf(kit.index),order.size,open==CameraPanel.FILTERS)
+            LazyRow(Modifier.fillMaxWidth().testTag("filter_panel"),state=list,
+                horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                items(order,key={it}) { i ->
+                    val stock=FilmCatalog.presets[i]
+                    val chosen=kit.index==i
+                    val liked=stock.name in s.favorites
+                    Selection(CameraPanel.FILTERS,i,shortFilm(stock.name),chosen,
+                        Modifier.width(if(samples) 78.dp else 61.dp).testTag("stock_$i")
+                            .semantics { selected=chosen;contentDescription=stock.name }
+                            .combinedClickable(onClick={
+                                focus(CameraPanel.FILTERS)
+                                a.selectKit(kit.copy(film=stock.name))
+                            },onLongClickLabel=if(liked) "Remover dos favoritos" else "Favoritar",
+                                onLongClick={
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    a.favorite(stock.name)
+                                }),if(samples) s.filmPreviews[i] else null,liked)
+                }
+            }
+            val caption=when(open) {
+                CameraPanel.BODY -> kit.body.hint
+                CameraPanel.LENS -> kit.lens.hint
+                else -> kit.film+"  ·  "+FilmCatalog.presets[kit.index].tagline
+            }
+            Text(caption,Modifier.padding(top=4.dp),fontSize=11.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+
 @Composable private fun Chip(text: String, selected: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.clip(CircleShape).background(if (selected) Color(0xFF422D5B) else Surface)
-        .border(1.dp, if (selected) Violet else Rim, CircleShape)
+    Box(Modifier.clip(CircleShape).background(if (selected) Color(0xFF4A3517) else Surface)
+        .border(1.dp, if (selected) Gold else Rim, CircleShape)
         .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 12.sp, color = if (selected) VioletLight else Pearl, maxLines = 1)
+        Text(text, fontSize = 12.sp, color = if (selected) GoldSoft else Pearl, maxLines = 1)
     }
 }
 
 @Composable internal fun KitPanel(
     open: CameraPanel, snapshot: CameraUiSnapshot, actions: CameraUiActions, landscape: Boolean,
-    meters: Boolean, toggleMeters: () -> Unit, change: (CameraPanel) -> Unit, close: () -> Unit
+    meters: Boolean, toggleMeters: () -> Unit, grid: Boolean, toggleGrid: () -> Unit,
+    choose: (String) -> Unit, change: (CameraPanel) -> Unit, close: () -> Unit
 ) {
-    val frame = RoundedCornerShape(19.dp)
+    val frame = RoundedCornerShape(10.dp)
     val kit = snapshot.kit
-    val title = when (open) {
-        CameraPanel.BODY -> "Câmera  ·  ${kit.body.ratio(landscape)}"
-        CameraPanel.LENS -> "Lente  ·  ${kit.lens.label}"
-        CameraPanel.FILTERS -> kit.film
-        else -> open.title
-    }
-    Column(Modifier.fillMaxWidth().clip(frame).background(Color(0xFA121117)).border(1.dp, Rim, frame)
+    val title = if (open==CameraPanel.OPTIONS) "Modos e ajustes" else open.title
+    Column(Modifier.fillMaxWidth().clip(frame).background(Color(0xFC121110)).border(1.dp, Rim, frame)
         .padding(start = 13.dp, end = 10.dp, top = 3.dp, bottom = 11.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).testTag("panel_title"),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
                 color = Pearl, fontWeight = FontWeight.SemiBold)
-            if (open == CameraPanel.FILTERS) {
-                val liked = kit.film in snapshot.favorites
-                Text(if (liked) "★" else "☆", Modifier.clip(CircleShape)
-                    .testTag("favorite_current").semantics {
-                        contentDescription = if (liked) "Remover dos favoritos" else "Favoritar filme"
-                        selected = liked
-                    }.clickable { actions.favorite(kit.film) }.padding(8.dp),
-                    color = if (liked) Ember else Muted, fontSize = 21.sp)
-            }
             IconKey("Fechar", "Fechar painel", close)
         }
         key(open) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (open) {
-                    CameraPanel.BODY, CameraPanel.LENS -> {
-                        val body = open == CameraPanel.BODY
-                        val labels = if (body) CameraBody.entries.map { it.label } else LensProfile.entries.map { it.label }
-                        val selectedIndex = if (body) kit.body.ordinal else kit.lens.ordinal
-                        Row(Modifier.fillMaxWidth().testTag(if (body) "body_panel" else "lens_panel"),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            labels.forEachIndexed { i, label ->
-                                val chosen = selectedIndex == i
-                                Column(Modifier.weight(1f).tile(chosen).testTag(open.name.lowercase() + "_$i")
-                                    .semantics { selected = chosen }
-                                    .clickable {
-                                        actions.selectKit(if (body) kit.copy(body = CameraBody.entries[i])
-                                            else kit.copy(lens = LensProfile.entries[i]))
-                                    }.padding(vertical = 7.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Hardware(open, i, 44.dp)
-                                    Text(label, color = if (chosen) VioletLight else Pearl, fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    if (body) Text(CameraBody.entries[i].ratio(landscape),
-                                        color = Muted, fontSize = 11.sp)
+                    CameraPanel.BODY, CameraPanel.LENS, CameraPanel.FILTERS -> Unit
+                    CameraPanel.OPTIONS -> {
+                        val mode=if(snapshot.night) "Noite" else snapshot.mode
+                        Row(Modifier.fillMaxWidth().testTag("mode_navigation"),
+                            horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            listOf("Foto","Vídeo","Pro","Noite").forEach { name ->
+                                val active=name==mode
+                                Box(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(if(active) Gold else Surface)
+                                    .testTag("mode_"+name.lowercase()).semantics { selected=active }
+                                    .clickable(role=Role.Tab) { choose(name) },
+                                    contentAlignment=Alignment.Center) {
+                                    Text(name,color=if(active) Graphite else Pearl,fontSize=12.sp,
+                                        fontWeight=FontWeight.Bold,maxLines=1)
                                 }
                             }
                         }
-                        Text(if (body) kit.body.hint else "Efeito digital · ${kit.lens.hint}",
-                            color = Muted, fontSize = 12.sp)
-                    }
-                    CameraPanel.FILTERS -> FilmShelf(snapshot, actions)
-                    CameraPanel.OPTIONS -> {
-                        Row(Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Chip("Cor") { change(CameraPanel.ADJUST) }
-                            Chip("Balanço de branco") { change(CameraPanel.WB) }
-                            Chip("Efeitos") { change(CameraPanel.EFFECTS) }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Chip("Foco") { change(CameraPanel.FOCUS) }
+                            if(snapshot.mode!="Vídeo") {
+                                Chip("Cor") { change(CameraPanel.ADJUST) }
+                                Chip("Efeitos") { change(CameraPanel.EFFECTS) }
+                                Chip("Balanço de branco") { change(CameraPanel.WB) }
+                            }
                         }
+                        if(snapshot.zoomLevels.size>1) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                snapshot.zoomLevels.forEach { z ->
+                                    val label=if(z%1f==0f) z.toInt().toString() else "%.1f".format(z)
+                                    Chip(label+"×",kotlin.math.abs(z-snapshot.zoom)<.05f) { actions.setZoom(z) }
+                                }
+                            }
+                        }
+                        if(snapshot.mode!="Vídeo") {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                Text("Timer",Modifier.weight(1f),fontSize=12.sp,color=Pearl)
+                                listOf(0,3,10).forEach { n ->
+                                    Chip(if(n==0) "Off" else "${n}s",snapshot.timerSeconds==n) {
+                                        actions.setFilmFx("timer",n.toFloat())
+                                    }
+                                }
+                            }
+                        }
+                        ToggleLine("Grade de composição",grid,toggleGrid)
+                        if(snapshot.mode!="Vídeo") {
                         ToggleLine("Histograma e nível Pro", meters, toggleMeters)
                         ToggleLine("Som do obturador", snapshot.soundEnabled) {
                             actions.setFilmFx("sound", if (snapshot.soundEnabled) 0f else 1f)
                         }
                         ToggleLine("Imprimir data", snapshot.dateStamp) {
                             actions.setFilmFx("date", if (snapshot.dateStamp) 0f else 1f)
+                        }
                         }
                         val counter = FilmCounter(snapshot.count)
                         Text("Rolo ${counter.roll}  ·  ${snapshot.count} fotos salvas no total",
@@ -172,12 +311,12 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
                         val stock = FilmCatalog.presets[kit.index]
                         if (stock.grain > 0f) {
                             Text("Grão  ·  ${(snapshot.grainStrength * 100).roundToInt()}%", color = Pearl, fontSize = 12.sp)
-                            PurpleSlider(snapshot.grainStrength, 0f..3f) { actions.setFilmFx("grain", it) }
+                            ControlSlider(snapshot.grainStrength, 0f..3f) { actions.setFilmFx("grain", it) }
                         }
                         if (!stock.isDigitalCcd) {
                             Text("Chance de luz vazada  ·  ${(snapshot.burnChance * 100).roundToInt()}%",
                                 color = Pearl, fontSize = 12.sp)
-                            PurpleSlider(snapshot.burnChance, 0f..1f) { actions.setFilmFx("burn", it) }
+                            ControlSlider(snapshot.burnChance, 0f..1f) { actions.setFilmFx("burn", it) }
                         } else {
                             Chip("Escolher filme analógico") { change(CameraPanel.FILTERS) }
                         }
@@ -200,7 +339,7 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
                             }
                         }
                         Text("Temperatura criativa", color = Pearl, fontSize = 11.sp)
-                        PurpleSlider(snapshot.grade.warmth, -1f..1f) {
+                        ControlSlider(snapshot.grade.warmth, -1f..1f) {
                             actions.setGrade("warmth", it)
                         }
                     }
@@ -215,7 +354,7 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
                         ).forEach { (name, key, value) ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(name, Modifier.width(94.dp), color = Pearl, fontSize = 12.sp)
-                                PurpleSlider(value, -1f..1f, Modifier.weight(1f)) {
+                                ControlSlider(value, -1f..1f, Modifier.weight(1f)) {
                                     actions.setGrade(key, it)
                                 }
                                 Text("${(value * 100).roundToInt()}", color = Muted,
@@ -233,7 +372,7 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
                         }
                         if (snapshot.manualFocus) {
                             Text("Distância óptica", color = Muted, fontSize = 11.sp)
-                            PurpleSlider(snapshot.focusDistance, 0f..1f) { actions.setFocusDistance(it) }
+                            ControlSlider(snapshot.focusDistance, 0f..1f) { actions.setFocusDistance(it) }
                         }
                         Text("Toque no visor para foco e medição automáticos.", color = Muted, fontSize = 11.sp)
                     }
@@ -248,11 +387,11 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
                         }
                         if (snapshot.manualExposure && snapshot.manualExposureAvailable) {
                             Text("ISO ${snapshot.iso}", color = Pearl, fontSize = 12.sp)
-                            PurpleSlider(snapshot.iso.toFloat(), 100f..1600f) {
+                            ControlSlider(snapshot.iso.toFloat(), 100f..1600f) {
                                 actions.setIso((it / 100).roundToInt() * 100)
                             }
                             Text("Obturador • ${snapshot.shutterMs} ms", color = Pearl, fontSize = 12.sp)
-                            PurpleSlider(snapshot.shutterMs.toFloat(), 1f..500f) {
+                            ControlSlider(snapshot.shutterMs.toFloat(), 1f..500f) {
                                 actions.setShutter(it.toLong())
                             }
                         }
@@ -269,72 +408,14 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
         .semantics { stateDescription = if (on) "Ativado" else "Desativado" }
         .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 12.sp, color = Pearl)
-        Box(Modifier.size(34.dp, 20.dp).background(if (on) Violet else Rim, CircleShape).padding(3.dp),
+        Box(Modifier.size(34.dp, 20.dp).background(if (on) Gold else Rim, CircleShape).padding(3.dp),
             contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
             Box(Modifier.size(14.dp).background(Pearl, CircleShape))
         }
     }
 }
 
-private fun Modifier.tile(chosen: Boolean): Modifier {
-    val corners = RoundedCornerShape(11.dp)
-    return clip(corners).background(if (chosen) Color(0xFF342342) else Surface)
-        .border(if (chosen) 1.5.dp else .7.dp, if (chosen) Violet else Rim, corners)
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable private fun FilmShelf(s: CameraUiSnapshot, a: CameraUiActions) {
-    val order = remember(s.favorites) { orderedFilms(s.favorites) }
-    val selectedIndex = s.kit.index
-    // Leave one previous film in view when returning from the camera or lens tab.
-    // Ordinary taps must not shift the row under the user's finger.
-    val first = (order.indexOf(selectedIndex) - 1).coerceAtLeast(0)
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = first)
-    val haptic = LocalHapticFeedback.current
-    LaunchedEffect(order) {
-        listState.scrollToItem(first)
-    }
-    Text(FilmCatalog.presets[selectedIndex].tagline, color = Muted, fontSize = 12.sp,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
-    LazyRow(Modifier.fillMaxWidth().testTag("filter_panel"), state = listState,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        items(order, key = { it }) { index ->
-            val stock = FilmCatalog.presets[index]
-            val chosen = index == selectedIndex
-            val favorite = stock.name in s.favorites
-            Column(Modifier.width(88.dp).tile(chosen).testTag("stock_$index")
-                .semantics { selected = chosen; contentDescription = stock.name }
-                .combinedClickable(
-                    onClick = { a.selectKit(s.kit.copy(film = stock.name)) },
-                    onLongClickLabel = if (favorite) "Remover dos favoritos" else "Favoritar",
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        a.favorite(stock.name)
-                    }
-                ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val bmp = s.filmPreviews[index]
-                Box(Modifier.fillMaxWidth().height(68.dp).clip(RoundedCornerShape(8.dp))
-                    .background(Brush.verticalGradient(listOf(Rim, Graphite))), contentAlignment = Alignment.Center) {
-                    if (bmp != null && !bmp.isRecycled) {
-                        Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    }
-                    Box(Modifier.align(if (bmp == null) Alignment.Center else Alignment.BottomStart)) {
-                        Hardware(CameraPanel.FILTERS, index, if (bmp == null) 46.dp else 31.dp)
-                    }
-                    if (favorite) Text("★", Modifier.align(Alignment.TopEnd)
-                        .background(BlackGlass, CircleShape).padding(horizontal = 4.dp),
-                        color = Ember, fontSize = 13.sp)
-                }
-                Text(shortFilm(stock.name), Modifier.padding(vertical = 4.dp),
-                    color = if (chosen) VioletLight else Pearl, fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-    Text("Segure um filme para favoritar. Os favoritos vêm primeiro.", color = Muted, fontSize = 11.sp)
-}
-
-@Composable private fun PurpleSlider(
+@Composable private fun ControlSlider(
     value: Float, range: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier, changed: (Float) -> Unit
 ) {
@@ -343,8 +424,8 @@ private fun Modifier.tile(chosen: Boolean): Modifier {
         onValueChange = changed,
         valueRange = range, modifier = modifier.height(35.dp),
         colors = SliderDefaults.colors(
-            thumbColor = VioletLight, activeTrackColor = Violet,
-            inactiveTrackColor = Color(0xFF42354C)
+            thumbColor = GoldSoft, activeTrackColor = Gold,
+            inactiveTrackColor = Color(0xFF453F37)
         )
     )
 }

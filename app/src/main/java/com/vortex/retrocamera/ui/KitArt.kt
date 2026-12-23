@@ -7,103 +7,116 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import com.vortex.retrocamera.film.CameraBody
-import com.vortex.retrocamera.film.LensProfile
 
-private val stocks = listOf(
-    Color(0xFFECE3CE), Color(0xFFFC6758), Color(0xFF7ACDC5), Color(0xFFFFAD58),
-    Color(0xFFE8A8CE), Color(0xFF8DB7FE), Color(0xFFC3BCD0), Color(0xFFFDC047),
-    Color(0xFF6F96FF), Color(0xFF5EDCA3), Color(0xFF9FD672), Color(0xFFFF734B),
-    Color(0xFF7EC1FF), Color(0xFFFFB567), Color(0xFFF6D3DF), Color(0xFFF0C662), Color(0xFF69D2B9)
-)
+private val papers = listOf(
+    0xFF168495, 0xFFE2542E, 0xFF318378, 0xFFDD8E27,
+    0xFFC75452, 0xFF5875A0, 0xFF9D9997, 0xFFFDC047,
+    0xFF3F68A8, 0xFF64BC82, 0xFF8BAC4A, 0xFFFF734B,
+    0xFF6097B7, 0xFFC56A22, 0xFFDB9CB7, 0xFFEFA32B, 0xFF429B82
+).map { Color(it) }
+private val steel = listOf(0xFF69645E,0xFFC3BCB3,0xFFF2ECD9,0xFFB9B2AB,0xFF77716A,0xFFE7DFD1).map { Color(it) }
+private val barrel = listOf(0xFF49433E,0xFF61605F,0xFF262626,0xFF131313,0xFF080808,0xFF34312E).map { Color(it) }
+private val glass = listOf(Color(0xff6e8b8a),Color(0xff735281),Color(0xff986336),Color(0xff254d69))
+private val jet = Color(0xff0d0e0e)
 
-/** Original vector miniatures, rendered directly in dp, without any image downloads. */
 @Composable internal fun Hardware(kind: CameraPanel, variant: Int, dimension: Dp) {
     Canvas(Modifier.size(dimension)) {
-        val k = size.minDimension / 100f
-        fun at(x: Int, y: Int) = Offset(x * k, y * k)
-        fun rect(x: Int, y: Int, w: Int, h: Int, r: Int, c: Color) =
-            drawRoundRect(c, at(x,y), Size(w*k,h*k), CornerRadius(r*k))
-        fun cylinder(x: Int, y: Int, w: Int, h: Int, r: Int, colors: List<Color>) =
-            drawRoundRect(Brush.horizontalGradient(colors, x*k, (x+w)*k),
-                at(x,y), Size(w*k,h*k), CornerRadius(r*k))
-        val steel = listOf(Color(0xFF8D8E99), Color(0xFFEBEAF1), Color(0xFFC4C1C9), Color(0xFF817F88))
-        val dark = listOf(Color(0xFF212027), Color(0xFF55535D), Color(0xFF28272D), Color(0xFF111116))
-        fun glass(x: Int, y: Int, r: Int, tint: Color) {
-            val p = at(x,y)
-            drawCircle(Brush.linearGradient(steel), r*k, p)
-            drawCircle(Graphite, r*.90f*k, p)
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF070814), tint.copy(alpha=.78f),
-                Color(0xFF111322)), p, r*.65f*k), r*.68f*k, p)
-            drawCircle(Color(0xFF06060A), r*.3f*k, p)
-            drawCircle(Color.White.copy(alpha = .8f), r*.11f*k, p - Offset(.32f*r*k,.34f*r*k))
+        val k=size.minDimension/100f
+        fun point(x:Int,y:Int)=Offset(x*k,y*k)
+        fun rect(x:Int,y:Int,w:Int,h:Int,r:Int,c:Color)=
+            drawRoundRect(c,point(x,y),Size(w*k,h*k),CornerRadius(r*k))
+        fun metal(x:Int,y:Int,w:Int,h:Int,r:Int,palette:List<Color>,vertical:Boolean=false)=
+            drawRoundRect(if(vertical) Brush.verticalGradient(palette,y*k,(y+h)*k)
+                else Brush.horizontalGradient(palette,x*k,(x+w)*k),point(x,y),
+                Size(w*k,h*k),CornerRadius(r*k))
+        fun optic(x:Int,y:Int,r:Int,tint:Color) {
+            val p=point(x,y)
+            val rim=Brush.sweepGradient(steel+steel.first(),p)
+            drawCircle(rim,r*k,p)
+            drawCircle(jet,r*k*.95f,p)
+            for(i in 0..4) {
+                drawCircle(if (i==1) rim else Brush.linearGradient(barrel),
+                    r*k*(.91f-i*.068f),p,style=Stroke(k*(if(i==1) 1.6f else .9f)))
+            }
+            drawCircle(Brush.radialGradient(listOf(jet,tint,jet),p,r*k*.59f),r*k*.58f,p)
+            drawCircle(Color(0xff060606),r*k*.274f,p)
+            drawCircle(Color(0x90f9f1dd),r*k*.114f,p-Offset(.29f*r*k,.28f*r*k))
+            drawCircle(Color(0x95c8dfdf),r*k*.055f,p+Offset(.29f*r*k,.28f*r*k))
         }
-        when (kind) {
+        when(kind) {
             CameraPanel.BODY -> {
-                val model = CameraBody.entries[variant]
-                val accent = listOf(Violet, Ember, Color(0xFF85E0CE), Color(0xFF88AAFF))[variant]
-                val left = when (model) {
-                    CameraBody.SQUARE -> 17
-                    CameraBody.WIDE -> 1
-                    else -> 5
+                val model=CameraBody.entries[variant]
+                val top=listOf(21,20,9,29)[variant]
+                val left=listOf(2,4,17,1)[variant]
+                val w=100-2*left
+                val h=100-2*top
+                val finish=if(model==CameraBody.STREET)
+                    listOf(Color(0xff8f6f4e),Color(0xffdfc199),Color(0xffa68e68)) else steel
+                metal(left+5,top-5,14,8,2,finish)
+                metal(left+w-26,top-4,18,6,1,barrel)
+                metal(left,top,w,h,4,finish)
+                rect(left+1,top+2,w-2,1,Color(0xaaffffff))
+                metal(left,top+14,w,h-20,2,barrel)
+                rect(left,top+14,w,1,jet)
+                rect(left+4,top+4,14,7,1,jet)
+                rect(left+5,top+5,8,3,1,Color(0xff647171))
+                rect(left+w-23,top+4,13,7,1,jet)
+                rect(left+w-22,top+5,4,3,1,glintColor)
+                rect(left+w-8,top+5,4,6,1,Color(0xff888781))
+                repeat(8) { i ->
+                    drawLine(Color(0x353b3836),point(left+3+i*2,top+17),point(left+3+i*2,top+h-8),.9f*k)
                 }
-                val w = 100 - left*2
-                val top = when (model) { CameraBody.SQUARE -> 12; CameraBody.WIDE -> 28; else -> 21 }
-                val h = 100 - top*2
-                cylinder(left+7,top-5,14,7,2,steel)
-                cylinder(60,top-4,14,7,2,dark)
-                cylinder(left,top,w,h,7, if (model == CameraBody.STREET) listOf(Ember,Muted) else steel)
-                cylinder(left,top+14,w,h-20,3,dark)
-                rect(left+5,top+20,6,h-33,2,Graphite)
-                rect(left+w-21,top+3,15,8,2,Graphite)
-                rect(left+w-19,top+4,7,3,2,Muted)
-                rect(left+8,top+5,11,4,1,Color(0xFF45414B))
-                drawCircle(accent,4*k,at(left+19,top+22))
-                glass(54,54,if (model == CameraBody.WIDE) 20 else 25,accent)
+                drawCircle(Color(0xffb83514),2.5f*k,point(left+9,top+21))
+                rect(left+23,top+6,12,2,1,Color(0xff504a46))
+                optic(if(model==CameraBody.SQUARE) 50 else 59,54,
+                    if(model==CameraBody.WIDE) 18 else 23,glass[variant])
             }
             CameraPanel.LENS -> {
-                val tint = when (LensProfile.entries[variant]) {
-                    LensProfile.CLEAR -> Color(0xFF6EA4F6)
-                    LensProfile.HALO -> Color(0xFFD890F6)
-                    LensProfile.SOLAR -> Color(0xFFFD9E52)
-                    LensProfile.POLAR -> Color(0xFF42CBCD)
+                val r=listOf(37,40,37,36)[variant]
+                val start=listOf(34,38,30,26)[variant]
+                val end=listOf(79,73,83,86)[variant]
+                val finish=if(variant==1) steel else barrel
+                metal(start,50-r,end-start,2*r,6,finish,true)
+                for(x in start+3 until end-2 step 3) {
+                    drawOval(Color(0xae11100f),point(x-16,50-r),Size(34*k,2*r*k),style=Stroke(1.2f*k))
                 }
-                drawCircle(Brush.linearGradient(steel),45*k)
-                drawCircle(Brush.linearGradient(dark),42*k)
-                repeat(38) { i ->
-                    rotate(i*360f/38) {
-                        drawLine(if(i%4==0) Pearl else Muted.copy(alpha=.55f),at(50,10),at(50,15),1.7f*k)
-                    }
-                }
-                glass(50,50,31,tint)
-                drawCircle(tint,26*k,style=Stroke(2*k))
-                rect(47,3,6,8,1,tint)
+                metal(end-8,51-r,7,2*r-2,3,steel,true)
+                metal(end-14,50-r,5,2*r,1,barrel,true)
+                repeat(8) { i -> rect(end-14,28+i*6,if(i%3==0) 4 else 2,1,0,glintColor) }
+                drawCircle(Ember,1.8f*k,point(end-11,45))
+                scale(.59f,1f,point(start,50)) { optic(start,50,r,glass[variant]) }
             }
             else -> {
-                val paper = stocks.getOrElse(variant) { VioletLight }
-                rect(52,24,37,54,3,Color(0xFF8F6952))
-                repeat(3) { i ->
-                    rect(67+8*i,27,5,5,1,Graphite)
-                    rect(67+8*i,69,5,5,1,Graphite)
-                }
-                cylinder(32,5,24,14,2,dark)
-                cylinder(13,13,60,75,8,dark)
-                cylinder(16,21,54,58,3,listOf(paper.copy(alpha=.55f),paper,
-                    Color.White.copy(alpha=.86f),paper, paper.copy(alpha=.7f)))
-                rect(16,48,54,17,0,Graphite)
-                rect(19,51,21,4,0,paper)
-                rect(19,58,35,3,0,Muted)
-                rect(20,29,12,12,1,Graphite)
-                rect(36,29,21,4,0,Graphite)
-                rect(36,37,15,3,0,Graphite)
-                rect(15,16,52,2,1,Muted)
-                rect(16,84,52,2,1,Muted)
+                val paper=papers[variant]
+                val band=listOf(Color(0xff10100f),Color(0xff4d4b45),Color(0xff171614),Color.Black)
+                metal(64,20,15,65,2,band)
+                metal(38,2,23,12,2,barrel)
+                metal(22,10,53,83,5,barrel)
+                metal(23,19,51,65,0,listOf(paper.copy(alpha=.52f),paper,
+                    paper,paper,paper.copy(alpha=.52f)))
+                metal(23,24,51,6,0,steel)
+                rect(23,40,51,13,0,jet)
+                rect(31,44,17,2,0,Gold)
+                rect(31,48,26,1,0,Pearl)
+                rect(59,44,7,5,1,Color.White)
+                repeat(8) { i -> rect(27+i*2,64,1,9-i%2,0,jet) }
+                rect(49,67,19,2,0,jet)
+                rect(49,71,12,1,0,jet)
+                metal(23,77,51,3,0,steel)
+                metal(21,11,55,6,2,barrel)
+                metal(21,85,55,7,2,barrel)
+                rect(27,11,40,1,0,glintColor)
+                rect(25,85,46,1,0,glintColor)
+                metal(22,13,52,77,4,listOf(Color(0x88000000),Color.Transparent,Color(0x38ffffff),
+                    Color.Transparent,Color(0x42000000),Color(0x96000000)))
             }
         }
     }
 }
+
+private val glintColor=Color(0xffcdc2ad)
