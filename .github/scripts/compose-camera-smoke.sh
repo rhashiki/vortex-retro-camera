@@ -35,6 +35,10 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 root = ET.parse("vortex-window.xml").getroot()
+for entry in root.iter("node"):
+    caption=entry.get("content-desc","")
+    if caption.startswith(("Câmera,","Lente,","Filme,","Fotografar","Abrir galeria","Alternar câmera","Rolo ","Alavanca","Modos e ajustes")):
+        print("Vortex layout:",caption,entry.get("bounds"))
 node = next((n for n in root.iter("node") if "Filme, ORIGINAL" in n.get("content-desc", "")), None)
 if node is None:
     raise AssertionError("Botão de filtros Retrô não encontrado na árvore de acessibilidade")
@@ -99,7 +103,7 @@ if "feature:android.hardware.camera" in features or "feature:android.hardware.ca
     save("disparo")
     adb("shell", "uiautomator", "dump", "/sdcard/vortex-window.xml")
     xml = adb("exec-out", "cat", "/sdcard/vortex-window.xml").decode()
-    if "1 de 36" in xml:
+    if "35 poses restantes de 36" in xml and "total de fotos salvas 1" in xml:
         print("Vortex capture check: JPEG saved and counter advanced")
     else:
         raise AssertionError("Emulator did not confirm an image from the camera")

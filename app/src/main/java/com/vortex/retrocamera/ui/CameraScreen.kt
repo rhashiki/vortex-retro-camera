@@ -192,7 +192,7 @@ internal enum class CameraPanel(val title: String) {
         val glassW = (w-margin-right).coerceAtLeast(40.dp)
         val glassH = (h-crown-bottom).coerceAtLeast(40.dp)
         val mode = if(snapshot.night) "Noite" else snapshot.mode
-        Box(Modifier.size(w,h)) {
+        Box(Modifier.size(w,h).testTag("analog_body")) {
             CameraShell(crown,base,wide)
             CameraCrown(snapshot.count,mode,!active && !snapshot.busy,
                 { toggle(CameraPanel.OPTIONS) },Modifier.align(Alignment.TopCenter)
@@ -245,7 +245,7 @@ internal enum class CameraPanel(val title: String) {
                     Box(Modifier.fillMaxWidth().heightIn(max=minOf(room,410.dp)).testTag("expanded_panel")) {
                         if(kitOpen) KitCatalog(snapshot,actions,open,samples,
                             { samples=!samples },{ panel=it },{ panel=null })
-                        else KitPanel(open,snapshot,actions,wide,meters,{ meters=!meters },
+                        else KitPanel(open,snapshot,actions,meters,{ meters=!meters },
                             grid,{ grid=!grid },choose,{panel=it},{panel=null})
                     }
                 }

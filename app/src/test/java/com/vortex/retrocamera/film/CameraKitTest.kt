@@ -47,6 +47,14 @@ class CameraKitTest {
         assertEquals(presets.indices.toList(), order.sorted())
     }
 
+    @Test fun counterShowsAvailableFramesAndReloadsAtThirtySix() {
+        assertEquals(36, FilmCounter(0).remaining)
+        assertEquals(35, FilmCounter(1).remaining)
+        assertEquals(1, FilmCounter(35).remaining)
+        assertEquals(36, FilmCounter(36).remaining)
+        assertEquals(35, FilmCounter(73).remaining)
+    }
+
     @Test fun rollAdvancesAfterSavingTheLastFrame() {
         assertEquals(1, FilmCounter(35).roll)
         assertEquals(35, FilmCounter(35).exposed)

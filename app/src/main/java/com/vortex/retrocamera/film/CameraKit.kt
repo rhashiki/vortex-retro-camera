@@ -78,6 +78,7 @@ data class CameraKit(
 data class FilmCounter(val total: Int) {
     val roll get() = total.coerceAtLeast(0) / 36 + 1
     val exposed get() = total.coerceAtLeast(0) % 36
+    val remaining get() = 36 - exposed
 }
 
 fun orderedFilms(favorites: Set<String>): List<Int> =

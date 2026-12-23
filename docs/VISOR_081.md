@@ -4,7 +4,7 @@ A versão de teste usa o pacote `com.vortex.retrocamera.analog`. Ela pode ficar 
 
 ## Controles
 
-- O contador mostra quantas fotos já foram gravadas neste rolo. A alavanca se move depois da gravação. Cada rolo tem 36 poses e o próximo começa automaticamente.
+- O contador mostra quantas poses ainda restam neste rolo. A alavanca se move depois da gravação. Cada rolo tem 36 poses e o próximo começa automaticamente.
 - Toque na alavanca, na ocular ou no contador para acessar Foto, Vídeo, Pro, Noite, foco, zoom e ajustes. O temporizador oferece 3 e 10 segundos. O histograma também aparece no modo Pro.
 - Deslize o dedo sobre a régua para alterar o brilho digital. O centro volta ao valor neutro. A régua não representa a leitura de um fotômetro físico. Os botões do visor alternam o flash e a data.
 - Toque no visor para focar. Use dois dedos para mudar o zoom. Toque no valor ampliado para voltar a 1×.

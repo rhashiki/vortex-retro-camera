@@ -40,8 +40,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -228,7 +228,7 @@ private fun shortFilm(name: String) = name.removePrefix("KODAK ").removePrefix("
 }
 
 @Composable internal fun KitPanel(
-    open: CameraPanel, snapshot: CameraUiSnapshot, actions: CameraUiActions, landscape: Boolean,
+    open: CameraPanel, snapshot: CameraUiSnapshot, actions: CameraUiActions,
     meters: Boolean, toggleMeters: () -> Unit, grid: Boolean, toggleGrid: () -> Unit,
     choose: (String) -> Unit, change: (CameraPanel) -> Unit, close: () -> Unit
 ) {

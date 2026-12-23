@@ -34,6 +34,28 @@ class MainActivityStartupTest {
         rule.onNodeWithTag("rgb_histogram").assertDoesNotExist()
     }
 
+    @Test fun portraitCameraKeepsControlsInTheirPhysicalSlots() {
+        fun bounds(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val shell = bounds("analog_body")
+        if (shell.width >= shell.height) return
+        val tiles = listOf("kit_body","kit_lens","kit_filters").map(::bounds)
+        val shutter = bounds("shutter_button")
+        val left = bounds("open_gallery")
+        val right = bounds("flip_camera")
+        val finder = bounds("camera_preview")
+        val centers = listOf(.203f,.5f,.797f)
+        for ((i, tile) in tiles.withIndex()) {
+            check(kotlin.math.abs((tile.center.x-shell.left)/shell.width-centers[i]) < .018f)
+            check(kotlin.math.abs(tile.width/shell.width-.27f) < .02f)
+            check(tile.top >= finder.bottom - 1f && tile.bottom <= shutter.top + 1f)
+        }
+        check(kotlin.math.abs(shutter.center.x - shell.center.x) < 3f)
+        check(kotlin.math.abs(shutter.center.y - right.center.y) < 3f)
+        check(kotlin.math.abs(left.center.y - right.center.y) < 3f)
+        check(left.right < shutter.left && shutter.right < right.left)
+        println("Shell " + shell + " finder " + finder + " tiles " + tiles + " shutter " + shutter)
+    }
+
     @Test fun optionalPanelsAreClosedUntilClicked() {
         rule.onNodeWithTag("expanded_panel").assertDoesNotExist()
         rule.onNodeWithTag("filter_panel").assertDoesNotExist()

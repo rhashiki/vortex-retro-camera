@@ -116,7 +116,7 @@ private val leather by lazy {
     Row(modifier, horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).fillMaxHeight().testTag("roll_meter")
-            .semantics { contentDescription = "Rolo ${counter.roll}, ${counter.exposed} de 36, $count fotos salvas" }
+            .semantics { contentDescription = "Rolo ${counter.roll}, ${counter.remaining} poses restantes de 36, total de fotos salvas $count" }
             .clickable(enabled = enabled, onClickLabel = "Abrir controles", onClick = open),
             contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxHeight(.35f).aspectRatio(2.36f, matchHeightConstraintsFirst = true)
@@ -126,8 +126,8 @@ private val leather by lazy {
                 .clip(RoundedCornerShape(2.dp)).background(Brush.verticalGradient(listOf(
                     Color(0xff5d5444),Color(0xffbdaf92),Color(0xffd7c9ae),Color(0xffaa9d85)))),
                 contentAlignment = Alignment.Center) {
-                Text("%02d".format(counter.exposed), color = Color(0xff282119),
-                    fontSize = 16.sp, lineHeight = 17.sp, maxLines = 1,
+                Text("%02d".format(counter.remaining), color = Color(0xff282119),
+                    fontSize = 17.sp, lineHeight = 18.sp, maxLines = 1,
                     fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
             }
         }
