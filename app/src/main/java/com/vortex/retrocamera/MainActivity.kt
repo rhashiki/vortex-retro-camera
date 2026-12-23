@@ -21,6 +21,10 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.content.res.Configuration
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import com.vortex.retrocamera.film.CameraKit
+import com.vortex.retrocamera.film.CameraBody
+import com.vortex.retrocamera.film.LensProfile
 import android.util.Size
 import android.view.Surface
 import android.view.View
@@ -79,9 +83,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Vortex Retro Camera v0.1: native CameraX capture + offline film JPEG processing.
- * Pano/video are intentionally not active before a film-aware pipeline exists.
- */
+/** CameraX session and offline processing. The Compose layer only owns presentation state. */
 class MainActivity : ComponentActivity() {
     private enum class Mode { FOTO, PANORAMA, PRO, VIDEO }
     private enum class Flash { OFF, AUTO, ON }
@@ -96,7 +98,30 @@ class MainActivity : ComponentActivity() {
     private val shutterSound = MechanicalShutter()
     private val handler = Handler(Looper.getMainLooper())
     private var selectedPreset = 0
-    private var halfFrame = false
+    private var cameraBody = CameraBody.CLASSIC
+    private var lensProfile = LensProfile.CLEAR
+    private var favoriteFilms = emptySet<String>()
+    private val preferences by lazy { getSharedPreferences("vortex_prefs", MODE_PRIVATE) }
+    private fun currentKit() = CameraKit(cameraBody, lensProfile, FilmCatalog.presets[selectedPreset].name)
+
+    private fun selectKit(kit: CameraKit) {
+        if (mode == Mode.VIDEO) return
+        val refresh = lensProfile != kit.lens || cameraBody != kit.body
+        cameraBody = kit.body
+        lensProfile = kit.lens
+        selectedPreset = kit.index
+        preferences.edit().putString("last_kit", kit.encode()).apply()
+        updateFilm()
+        if (refresh) scheduleFilmPreviewRefresh()
+    }
+
+    private val galleryResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val kit = CameraKit.decode(result.data?.getStringExtra("kit"))
+        if (result.resultCode == RESULT_OK && kit != null && !videoRecorder.blocksRebind) {
+            if (mode == Mode.VIDEO) setMode(Mode.FOTO)
+            selectKit(kit)
+        }
+    }
     private var dateStamp = false
     private var manualFocus = false
     private var focusPercent = 0
@@ -111,6 +136,7 @@ class MainActivity : ComponentActivity() {
     private var mode = Mode.FOTO
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var timerSeconds = 0
+    private var timerRemaining = 0
     private var saving = false
     private var photoTimerPending = false
     private var capture: ImageCapture? = null
@@ -178,9 +204,19 @@ class MainActivity : ComponentActivity() {
             .hide(WindowInsetsCompat.Type.statusBars())
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        CameraKit.decode(preferences.getString("last_kit", null))?.let { kit ->
+            cameraBody = kit.body
+            lensProfile = kit.lens
+            selectedPreset = kit.index
+        }
+        favoriteFilms = preferences.getStringSet("favorite_films", emptySet())?.toSet().orEmpty()
+        dateStamp = preferences.getBoolean("print_date", false)
+        soundEnabled = preferences.getBoolean("shutter_sound", true)
         savedInstanceState?.let { state ->
             selectedPreset = state.getInt("selected_preset", 0).coerceIn(0, FilmCatalog.presets.lastIndex)
-            halfFrame = state.getBoolean("half_frame")
+            lensFacing = state.getInt("camera_facing", CameraSelector.LENS_FACING_BACK)
+            iso = state.getInt("sensor_iso", 400)
+            exposureNs = state.getLong("exposure_ns", 8_000_000L)
             dateStamp = state.getBoolean("date_stamp")
             manualFocus = state.getBoolean("manual_focus")
             focusPercent = state.getInt("focus_percent", 0)
@@ -202,9 +238,6 @@ class MainActivity : ComponentActivity() {
                 warmth = state.getFloat("warmth")
             )
         }
-        // The Compose UI has no timer toggle yet. Never restore an invisible
-        // legacy 3s/10s countdown that makes the shutter look unresponsive.
-        timerSeconds = 0
         buildInterface()
         installComposeInterface()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -212,18 +245,6 @@ class MainActivity : ComponentActivity() {
         } else cameraPermission.launch(Manifest.permission.CAMERA)
     }
 
-    /**
-     * Premium UI v2: camera-first, edge-to-edge and adaptive by orientation.
-     *
-     * Essential controls are pinned to a top rail (or right rail in landscape)
-     * and cannot be pushed off-screen by Pro controls, film chips or panels.
-     * Secondary settings live in scrollable bottom sheets.
-     */
-    /**
-     * Compose is the visual layer only. The existing Activity retains the
-     * CameraX/Camera2 session, OEM Night extension, film engine and gallery.
-     * Bridge Views are constructed once, then detached and reused in Compose.
-     */
     private fun installComposeInterface() {
         (previewView.parent as? ViewGroup)?.removeView(previewView)
         (galleryThumb.parent as? ViewGroup)?.removeView(galleryThumb)
@@ -234,7 +255,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             VortexCameraScreen(
                 preview = previewView,
-                gallery = galleryThumb,
                 snapshot = composeState.value,
                 actions = CameraUiActions(
                     takePhoto = { takePhoto() },
@@ -246,26 +266,35 @@ class MainActivity : ComponentActivity() {
                             toast("Os efeitos analógicos de vídeo ainda não são gravados no MP4.")
                         } else {
                             when (key) {
+                                "timer" -> if (!photoTimerPending) timerSeconds = value.toInt().takeIf { it == 3 || it == 10 } ?: 0
                                 "grain" -> grainStrength = value.coerceIn(0f, 3f)
                                 "burn" -> burnChance = value.coerceIn(0f, 1f)
-                                "date" -> dateStamp = value > .5f
+                                "date" -> {
+                                    dateStamp = value > .5f
+                                    preferences.edit().putBoolean("print_date", dateStamp).apply()
+                                }
+                                "sound" -> {
+                                    soundEnabled = value > .5f
+                                    preferences.edit().putBoolean("shutter_sound", soundEnabled).apply()
+                                }
                             }
                             syncCompose()
                             scheduleFilmPreviewRefresh()
                         }
                     },
                     switchLens = {
-                        if (videoRecorder.blocksRebind) {
-                            toast("Finalize o vídeo antes de trocar de câmera.")
+                        if (saving || videoRecorder.blocksRebind) {
+                            toast("Aguarde o fim da captura.")
                         } else {
-                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
-                            CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-                        zoomRatio = 1f
-                        startCamera()
+                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+                                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                            zoomRatio = 1f
+                            startCamera()
                         }
                     },
                     openGallery = {
-                        startActivity(Intent(this, GalleryActivity::class.java))
+                        if (!videoRecorder.blocksRebind && !saving)
+                            galleryResult.launch(Intent(this, GalleryActivity::class.java))
                     },
                     cycleFlash = {
                         if (mode == Mode.VIDEO) toast("Flash fotográfico indisponível durante o vídeo.")
@@ -294,22 +323,12 @@ class MainActivity : ComponentActivity() {
                         }
                         syncCompose()
                     },
-                    setZoom = { ratio ->
-                        val state = activeCamera?.cameraInfo?.zoomState?.value
-                        val min = state?.minZoomRatio ?: 1f
-                        val max = state?.maxZoomRatio ?: 1f
-                        zoomRatio = ratio.coerceIn(min, max)
-                        activeCamera?.cameraControl?.setZoomRatio(zoomRatio)
+                    setZoom = ::setCameraZoom,
+                    selectKit = ::selectKit,
+                    favorite = { name ->
+                        favoriteFilms = if (name in favoriteFilms) favoriteFilms - name else favoriteFilms + name
+                        preferences.edit().putStringSet("favorite_films", favoriteFilms).apply()
                         syncCompose()
-                    },
-                    selectFilm = { index ->
-                        if (mode == Mode.VIDEO) {
-                            toast("Os filtros de vídeo serão integrados à gravação na fase GPU.")
-                        } else {
-                        selectedPreset = index.coerceIn(0, FilmCatalog.presets.lastIndex)
-                        updateFilm()
-                        syncCompose()
-                        }
                     },
                     filtersVisible = { open ->
                         setFilterDrawerOpen(open)
@@ -328,6 +347,7 @@ class MainActivity : ComponentActivity() {
                             else -> photoGrade
                         }
                         updateFilm()
+                        scheduleFilmPreviewRefresh()
                     },
                     chooseFocus = { useManual ->
                         if (useManual && !nightMode && manual?.supportsManualFocus == true) {
@@ -369,12 +389,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setCameraZoom(ratio: Float) {
+        val camera = activeCamera ?: return
+        val state = camera.cameraInfo.zoomState.value ?: return
+        zoomRatio = ratio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        camera.cameraControl.setZoomRatio(zoomRatio)
+        if (composeInstalled) composeState.value = composeState.value.copy(zoom = zoomRatio)
+        scheduleFilmPreviewRefresh()
+    }
+
     private fun syncCompose() {
         val zoom = activeCamera?.cameraInfo?.zoomState?.value
         val lower = zoom?.minZoomRatio ?: 1f
         val upper = zoom?.maxZoomRatio ?: 1f
-        val levels = listOf(.5f, 1f, 2f, 5f)
-            .filter { it >= lower - .01f && it <= upper + .01f }
+        val levels = (listOf(lower, 1f, 2f, 3f, 5f) + minOf(upper, 5f)).distinct().sorted()
+            .filter { it >= lower && it <= upper }
             .ifEmpty { listOf(1f) }
         val count = getSharedPreferences("vortex_prefs", MODE_PRIVATE)
             .getInt("exposure_count", 0)
@@ -387,12 +416,15 @@ class MainActivity : ComponentActivity() {
             },
             night = nightMode,
             flash = when {
-                nightMode -> "OFF"
+                nightMode || activeCamera?.cameraInfo?.hasFlashUnit() != true -> "OFF"
                 flashSetting == Flash.ON -> "ON"
                 flashSetting == Flash.AUTO -> "AUTO"
                 else -> "OFF"
             },
-            film = selectedPreset,
+            kit = currentKit(),
+            favorites = favoriteFilms,
+            focusDistance = focusPercent / 100f,
+            soundEnabled = soundEnabled,
             zoom = zoomRatio,
             zoomLevels = levels,
             grade = photoGrade,
@@ -402,7 +434,9 @@ class MainActivity : ComponentActivity() {
             manualExposureAvailable = manual?.supportsManualSensor == true && !nightMode,
             iso = iso,
             shutterMs = exposureNs / 1_000_000L,
-            busy = saving,
+            busy = saving || photoTimerPending,
+            timerSeconds = timerSeconds,
+            timerRemaining = timerRemaining,
             count = count,
             videoPhase = videoRecorder.state.phase,
             videoElapsedMs = videoRecorder.state.elapsedMs,
@@ -463,7 +497,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("selected_preset", selectedPreset)
-        outState.putBoolean("half_frame", halfFrame)
+        outState.putInt("camera_facing", lensFacing)
+        outState.putInt("sensor_iso", iso)
+        outState.putLong("exposure_ns", exposureNs)
         outState.putBoolean("date_stamp", dateStamp)
         outState.putBoolean("manual_focus", manualFocus)
         outState.putInt("focus_percent", focusPercent)
@@ -523,8 +559,19 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             setBackgroundColor(Color.BLACK)
             isClickable = true
+            var scaled = false
+            val detector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    scaled = true
+                    setCameraZoom(zoomRatio * detector.scaleFactor)
+                    return true
+                }
+            }).apply { isQuickScaleEnabled = false }
             setOnTouchListener { view, event ->
-                if (event.action == MotionEvent.ACTION_UP) {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) scaled = false
+                if (event.pointerCount > 1) scaled = true
+                detector.onTouchEvent(event)
+                if (!scaled && event.actionMasked == MotionEvent.ACTION_UP) {
                     view.performClick()
                     focusAt(event.x, event.y)
                 }
@@ -535,7 +582,6 @@ class MainActivity : ComponentActivity() {
         previewTint = View(this).apply { isClickable = false }
         viewfinderFrame.addView(previewTint, FrameLayout.LayoutParams(-1, -1))
         frameGuide = VortexCompositionOverlay(this).apply {
-            halfFrame = this@MainActivity.halfFrame
             isClickable = false
         }
         viewfinderFrame.addView(frameGuide, FrameLayout.LayoutParams(-1, -1))
@@ -1144,7 +1190,9 @@ class MainActivity : ComponentActivity() {
             return
         }
         val scaled = try {
-            Bitmap.createScaledBitmap(shot, 96, 110, true)
+            val scale = 176f / maxOf(shot.width, shot.height)
+            Bitmap.createScaledBitmap(shot, (shot.width * scale).toInt().coerceAtLeast(1),
+                (shot.height * scale).toInt().coerceAtLeast(1), true)
         } catch (_: Exception) { null }
         if (scaled !== shot) shot.recycle()
         if (scaled == null) {
@@ -1153,6 +1201,7 @@ class MainActivity : ComponentActivity() {
         }
         val grade = photoGrade
         val grain = grainStrength
+        val optic = lensProfile
         val isOwner = !filterPreviewExecutor.isShutdown
         if (!isOwner) {
             scaled.recycle()
@@ -1165,7 +1214,7 @@ class MainActivity : ComponentActivity() {
                     val rendered = try {
                         FilmProcessor.process(
                             scaled,
-                            FilmCatalog.presets[i],
+                            optic.applyTo(FilmCatalog.presets[i]),
                             FilmFxSettings(
                                 grainStrength = grain,
                                 burnChance = 0f,
@@ -1552,12 +1601,6 @@ class MainActivity : ComponentActivity() {
                 showFilmSheet()
             }.text = "ABRIR"
 
-            rowAction(content, "Half Frame", "Enquadramento vertical 3:4") { button ->
-                halfFrame = !halfFrame
-                frameGuide.halfFrame = halfFrame
-                button.text = if (halfFrame) "ATIVADO" else "DESL."
-            }.text = if (halfFrame) "ATIVADO" else "DESL."
-
             rowAction(content, "Data retrô", "Carimbo âmbar com a data real") { button ->
                 dateStamp = !dateStamp
                 button.text = if (dateStamp) "ATIVADO" else "DESL."
@@ -1900,7 +1943,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateFilm() {
-        val preset = FilmCatalog.presets[selectedPreset]
+        val preset = lensProfile.applyTo(FilmCatalog.presets[selectedPreset])
         filmLabel.text = preset.name
         filmTagline.text = preset.tagline.uppercase(Locale.ROOT)
         if (::filmChooserButton.isInitialized) {
@@ -1911,7 +1954,7 @@ class MainActivity : ComponentActivity() {
         if (::filterDrawer.isInitialized) filterDrawer.setSelected(selectedPreset, false)
         frameGuide.warmTint = preset.red >= preset.blue
         // GPU color-matrix approximation. The final saved JPEG uses FilmProcessor.
-        val contrast = (preset.contrast * 0.91f * (1f + photoGrade.contrast * .52f))
+        val contrast = (preset.contrast * (1f + photoGrade.contrast * .52f))
             .coerceIn(0.5f, 1.85f)
         val sat = (
             (if (preset.monochrome) 0f else preset.saturation) *
@@ -2004,7 +2047,9 @@ class MainActivity : ComponentActivity() {
     ) {
         if (generation != cameraGeneration || isDestroyed || isFinishing) return
         try {
-            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val preview = Preview.Builder()
+                .setTargetAspectRatio(if (mode == Mode.VIDEO) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3)
+                .build().also { it.surfaceProvider = previewView.surfaceProvider }
             if (mode == Mode.VIDEO) {
                 // Photo preview grading must not masquerade as a recorded-video effect.
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
@@ -2190,22 +2235,31 @@ class MainActivity : ComponentActivity() {
             photoTimerPending = true
             saveLabel.text = "TEMPORIZADOR · ${timerSeconds}s"
             shutterButton.isEnabled = false
-            if (composeInstalled) composeState.value = composeState.value.copy(busy = true)
-            handler.postDelayed({
-                photoTimerPending = false
-                if (!isDestroyed && !isFinishing &&
-                    (mode == Mode.FOTO || mode == Mode.PRO)) {
-                    shutterButton.isEnabled = true
-                    captureNow(imageCapture)
+            timerRemaining = timerSeconds
+            if (composeInstalled) syncCompose()
+            fun tick() {
+                if (isFinishing || isDestroyed || !photoTimerPending) return
+                timerRemaining--
+                if (timerRemaining > 0) {
+                    if (composeInstalled) syncCompose()
+                    handler.postDelayed({ tick() }, 1000L)
+                    return
                 }
-            }, timerSeconds * 1000L)
+                photoTimerPending = false
+                shutterButton.isEnabled = true
+                if ((mode == Mode.FOTO || mode == Mode.PRO) && capture === imageCapture &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    captureNow(imageCapture)
+                } else if (composeInstalled) syncCompose()
+            }
+            handler.postDelayed({ tick() }, 1000L)
         } else captureNow(imageCapture)
     }
 
     private data class CaptureRecipe(
         val film: FilmPreset,
         val fx: FilmFxSettings,
-        val halfFrame: Boolean,
+        val kit: CameraKit,
         val dateStamp: Boolean,
         val capturedAt: Long
     )
@@ -2222,14 +2276,14 @@ class MainActivity : ComponentActivity() {
             photoGrade.copy(shadows = maxOf(photoGrade.shadows, .16f))
         } else photoGrade
         val recipe = CaptureRecipe(
-            FilmCatalog.presets[selectedPreset],
+            lensProfile.applyTo(FilmCatalog.presets[selectedPreset]),
             FilmFxSettings(
                 grainStrength = if (nightMode) grainStrength * .70f else grainStrength,
                 burnChance = burnChance,
                 seed = kotlin.random.Random.nextInt(),
                 grade = capturedGrade
             ),
-            halfFrame, dateStamp, System.currentTimeMillis()
+            currentKit(), dateStamp, System.currentTimeMillis()
         )
         if (soundEnabled) shutterSound.play()
         shutterButton.animate().scaleX(.88f).scaleY(.88f).setDuration(80).withEndAction {
@@ -2261,12 +2315,12 @@ class MainActivity : ComponentActivity() {
                             try {
                                 if (recipe.film.name == "ORIGINAL" &&
                                     recipe.fx.grade.isNeutral() &&
-                                    !recipe.halfFrame && !recipe.dateStamp) {
+                                    recipe.kit.body == CameraBody.CLASSIC && !recipe.dateStamp) {
                                     // The natural mode can save the sensor's original
                                     // JPEG directly, preserving full resolution/EXIF
                                     // and avoiding millions of unnecessary CPU pixels.
                                     val uri = saveOriginalJpeg(temporary)
-                                    runOnUiThread { if (!isDestroyed) onPhotoSaved(uri) }
+                                    runOnUiThread { onPhotoSaved(uri, recipe.kit) }
                                 } else {
                                     val source = FilmProcessor.readUpright(temporary)
                                     processAndSave(source, recipe)
@@ -2329,6 +2383,8 @@ class MainActivity : ComponentActivity() {
                             try {
                                 val merged = NightFrameFusion.merge(frames)
                                 processAndSave(merged, recipe)
+                                // The fallback night path has no single-shot callback to release the shutter.
+                                runOnUiThread { if (!isDestroyed) finishCapture("Foto noturna salva") }
                             } catch (e: Exception) {
                                 handleCaptureError(e)
                             } finally {
@@ -2348,14 +2404,20 @@ class MainActivity : ComponentActivity() {
 
     private fun processAndSave(source: android.graphics.Bitmap, recipe: CaptureRecipe) {
         try {
-            val filtered = FilmProcessor.process(source, recipe.film, recipe.fx)
+            val framed = FilmPresentation.crop(source, recipe.kit.body)
+            if (framed !== source) source.recycle()
+            val filtered = try {
+                FilmProcessor.process(framed, recipe.film, recipe.fx)
+            } finally {
+                framed.recycle()
+            }
             try {
                 val presented = FilmPresentation.render(
-                    filtered, recipe.halfFrame, recipe.dateStamp, recipe.capturedAt
+                    filtered, recipe.dateStamp, recipe.capturedAt
                 )
                 try {
                     val uri = saveToGallery(presented)
-                    runOnUiThread { if (!isDestroyed) onPhotoSaved(uri) }
+                    runOnUiThread { onPhotoSaved(uri, recipe.kit) }
                 } finally {
                     if (presented !== filtered) presented.recycle()
                 }
@@ -2363,7 +2425,7 @@ class MainActivity : ComponentActivity() {
                 filtered.recycle()
             }
         } finally {
-            source.recycle()
+            if (!source.isRecycled) source.recycle()
         }
     }
 
@@ -2427,12 +2489,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun onPhotoSaved(uri: Uri) {
+    private fun onPhotoSaved(uri: Uri, kit: CameraKit) {
+        getSharedPreferences("vortex_kits", MODE_PRIVATE).edit()
+            .putString(uri.toString(), kit.encode()).apply()
         val prefs = getSharedPreferences("vortex_prefs", MODE_PRIVATE)
         val count = prefs.getInt("exposure_count", 0) + 1
         prefs.edit().putString("latest_photo_uri", uri.toString())
             .putString("latest_media_uri", uri.toString())
             .putInt("exposure_count", count).apply()
+        // Keep metadata for a photo completed across rotation without touching the old views.
+        if (isDestroyed || isFinishing) return
         exposureDisplay.text = "EXPO " + count.toString().padStart(3, '0')
         // Rendering can finish while another capture is already underway;
         // never unlock the shutter for the newer capture from this callback.
@@ -2443,11 +2509,11 @@ class MainActivity : ComponentActivity() {
                 if (!saving && !isDestroyed) saveLabel.visibility = View.GONE
             }, 1900L)
         }
-        refreshGalleryThumbnail(uri)
+        refreshGalleryThumbnail(uri, kit)
         if (composeInstalled) syncCompose()
     }
 
-    private fun refreshGalleryThumbnail(photoUri: Uri? = null) {
+    private fun refreshGalleryThumbnail(photoUri: Uri? = null, savedKit: CameraKit? = null) {
         val prefs = getSharedPreferences("vortex_prefs", MODE_PRIVATE)
         exposureDisplay.text = "EXPO " + prefs.getInt("exposure_count", 0)
             .toString().padStart(3, '0')
@@ -2461,6 +2527,14 @@ class MainActivity : ComponentActivity() {
             if (bitmap != null) runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     galleryThumb.setImageBitmap(bitmap)
+                    if (savedKit != null && composeInstalled) {
+                        composeState.value = composeState.value.copy(reveal = bitmap, revealKit = savedKit)
+                        handler.postDelayed({
+                            if (!isDestroyed && composeState.value.reveal === bitmap) {
+                                composeState.value = composeState.value.copy(reveal = null, revealKit = null)
+                            }
+                        }, 1750L)
+                    }
                     galleryThumb.animate().scaleX(0.96f).scaleY(0.96f)
                         .setDuration(90).withEndAction {
                             galleryThumb.animate().scaleX(1f).scaleY(1f).setDuration(140).start()

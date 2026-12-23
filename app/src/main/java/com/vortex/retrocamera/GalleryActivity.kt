@@ -1,6 +1,7 @@
 package com.vortex.retrocamera
 
 import android.app.Dialog
+import com.vortex.retrocamera.film.CameraKit
 import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Bitmap
@@ -36,6 +37,7 @@ import kotlin.math.max
  * on Android 10+ (minSdk 29). No cloud, login, or external gallery app required.
  */
 class GalleryActivity : ComponentActivity() {
+    private val kits by lazy { getSharedPreferences("vortex_kits", MODE_PRIVATE) }
     private val images = mutableListOf<Uri>()
     private val videos = mutableSetOf<String>()
     private val captureDates = mutableMapOf<String, Long>()
@@ -50,11 +52,11 @@ class GalleryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = 0xFF121315.toInt()
-        window.navigationBarColor = 0xFF121315.toInt()
+        window.statusBarColor = 0xFF0E0E0E.toInt()
+        window.navigationBarColor = 0xFF0E0E0E.toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF121315.toInt())
+            setBackgroundColor(0xFF0E0E0E.toInt())
         }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -82,8 +84,8 @@ class GalleryActivity : ComponentActivity() {
             letterSpacing = 0.12f
         })
         label = TextView(this).apply {
-            text = "VORTEX  •  ALBUM"
-            setTextColor(0xFFE9C69D.toInt())
+            text = "VORTEX  •  ÁLBUM"
+            setTextColor(0xFFFFB006.toInt())
             textSize = 10f
         }
         nameBlock.addView(label)
@@ -96,7 +98,7 @@ class GalleryActivity : ComponentActivity() {
             setPadding(dp(5), dp(5), dp(5), dp(5))
             clipToPadding = false
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            setBackgroundColor(0xFF141417.toInt())
+            setBackgroundColor(0xFF0E0E0E.toInt())
         }
         galleryAdapter = object : BaseAdapter() {
             override fun getCount(): Int = images.size
@@ -105,12 +107,16 @@ class GalleryActivity : ComponentActivity() {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val cell = (convertView as? ImageView) ?: ImageView(this@GalleryActivity).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    setBackgroundColor(0xFF323134.toInt())
+                    setBackgroundColor(0xFF242321.toInt())
                     layoutParams = android.widget.AbsListView.LayoutParams(-1, dp(142))
                 }
                 val uri = images[position]
                 val key = uri.toString()
                 cell.tag = key
+                cell.contentDescription = if (key in videos) "Reproduzir vídeo" else {
+                    val kit = CameraKit.decode(kits.getString(key, null))
+                    "Abrir foto " + (kit?.label ?: (position + 1).toString())
+                }
                 cell.setImageDrawable(null)
                 val cached = thumbs.get(key)
                 if (cached != null && !cached.isRecycled) {
@@ -134,6 +140,14 @@ class GalleryActivity : ComponentActivity() {
         grid.adapter = galleryAdapter
         grid.setOnItemClickListener { _, _, position, _ -> openViewer(position) }
         root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        val empty = TextView(this).apply {
+            text = "Suas fotos e vídeos vão aparecer aqui.\nToque em ‹ para voltar à câmera."
+            gravity = Gravity.CENTER
+            setTextColor(0xFFC8C6C2.toInt())
+            textSize = 15f
+        }
+        root.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
+        grid.emptyView = empty
     }
 
     override fun onResume() {
@@ -224,6 +238,14 @@ class GalleryActivity : ComponentActivity() {
             contentDescription = "Fotografia selecionada"
         }
         root.addView(photo, LinearLayout.LayoutParams(-1, 0, 1f))
+        val gear = TextView(this).apply {
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            gravity = Gravity.CENTER
+            textSize = 12f
+            setTextColor(0xFFFFC34F.toInt())
+            setBackgroundColor(0xFF1E1C19.toInt())
+        }
+        root.addView(gear, LinearLayout.LayoutParams(-1, -2))
         val controls = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             setPadding(dp(5), dp(4), dp(5), dp(18))
@@ -235,6 +257,17 @@ class GalleryActivity : ComponentActivity() {
                 dialog.dismiss()
                 openVideo(selected)
                 return
+            }
+            val kit = CameraKit.decode(kits.getString(selected.toString(), null))
+            gear.visibility = if (kit == null) View.GONE else View.VISIBLE
+            if (kit != null) {
+                gear.text = kit.label + "\nUsar esta combinação  ↗"
+                gear.contentDescription = "Usar esta combinação, " + kit.label
+                gear.setOnClickListener {
+                    setResult(RESULT_OK, Intent().putExtra("kit", kit.encode()))
+                    dialog.dismiss()
+                    finish()
+                }
             }
             photo.setImageDrawable(null)
             photo.tag = selected.toString()
@@ -266,7 +299,7 @@ class GalleryActivity : ComponentActivity() {
         }
         controls.addView(previous, LinearLayout.LayoutParams(0, dp(54), 1f))
         controls.addView(Button(this).apply {
-            text = "PARTILHAR"
+            text = "ENVIAR"
             textSize = 10f
             setOnClickListener {
                 val uri = images[position]

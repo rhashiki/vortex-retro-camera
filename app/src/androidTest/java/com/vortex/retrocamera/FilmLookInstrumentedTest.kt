@@ -1,6 +1,9 @@
 package com.vortex.retrocamera
 
 import android.graphics.Bitmap
+import com.vortex.retrocamera.film.CameraBody
+import com.vortex.retrocamera.film.FilmPresentation
+import com.vortex.retrocamera.film.LensProfile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vortex.retrocamera.film.FilmCatalog
 import com.vortex.retrocamera.film.FilmFxSettings
@@ -56,5 +59,23 @@ class FilmLookInstrumentedTest {
             results.forEach { it.recycle() }
             source.recycle()
         }
+    }
+
+    @Test fun cropAndOpticsChangeActualExportPixels() {
+        val source = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888)
+        source.eraseColor(0xFF987665.toInt())
+        source.setPixel(0, 8, 0xFF123456.toInt())
+        val cropped = FilmPresentation.crop(source, CameraBody.SQUARE)
+        assertEquals(32, cropped.height)
+        assertEquals(32, cropped.width)
+        assertEquals(0xFF123456.toInt(), cropped.getPixel(0, 0))
+        val fx = FilmFxSettings(grainStrength = 0f, burnChance = 0f, seed = 4)
+        val colors = LensProfile.entries.map { lens ->
+            val rendered = FilmProcessor.process(cropped, lens.applyTo(FilmCatalog.presets.first()), fx)
+            rendered.getPixel(16, 16).also { rendered.recycle() }
+        }
+        assertEquals(4, colors.distinct().size)
+        cropped.recycle()
+        source.recycle()
     }
 }
